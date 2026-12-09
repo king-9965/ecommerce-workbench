@@ -21,6 +21,7 @@
     </div>
   </div>
   <div class="top-actions">
+    <button id="themeBtn" class="btn" title="深色模式">🌙 深色</button>
     <button id="exportBtn" class="btn primary">⬇ 一键导出 Excel</button>
   </div>
 </header>
@@ -28,6 +29,8 @@
 <nav class="tabs" id="tabs">
   <button data-tab="board" class="active">选品榜单</button>
   <button data-tab="smart">🧠 智能推荐</button>
+  <button data-tab="pool">🎯 我的选品池</button>
+  <button data-tab="todo">✅ 今日待办</button>
   <button data-tab="assistant">💬 智能助手</button>
   <button data-tab="alerts">🔔 预警 <span id="alertBadge" class="alert-badge hidden"></span></button>
   <button data-tab="compare">四平台对比</button>
@@ -41,7 +44,7 @@
     <div class="filters card">
       <div class="chips" id="platformChips"></div>
       <div class="filter-grid">
-        <input id="fSearch" type="search" placeholder="搜索单品 / 品类 / 关键词…">
+        <input id="fSearch" type="search" placeholder="搜索单品 / 品类 / 拼音首字母（如 yr=羽绒）…">
         <select id="fCategory"><option value="">全部品类</option></select>
         <select id="fPrice">
           <option value="">全部价格带</option>
@@ -98,6 +101,12 @@
   <!-- 智能推荐 -->
   <section id="tab-smart" class="tabpage"></section>
 
+  <!-- 我的选品池 -->
+  <section id="tab-pool" class="tabpage"></section>
+
+  <!-- 今日待办 -->
+  <section id="tab-todo" class="tabpage"></section>
+
   <!-- 智能助手 -->
   <section id="tab-assistant" class="tabpage"></section>
 
@@ -120,6 +129,14 @@
   <button id="drawerClose" class="drawer-close">✕ 关闭</button>
   <div id="drawerBody"></div>
 </aside>
+
+<nav class="bottom-nav" id="bottomNav">
+  <button data-tab="board" class="active">榜单</button>
+  <button data-tab="smart">🧠推荐</button>
+  <button data-tab="pool">🎯选品池</button>
+  <button data-tab="todo">✅待办</button>
+  <button data-tab="creative">素材</button>
+</nav>
 
 <footer>
   <p>电商全品工作台 · 纯前端版（数据为导出时快照，用户状态保存在浏览器 localStorage）</p>

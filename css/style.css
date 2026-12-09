@@ -133,3 +133,34 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;padding:24px}
 .copy-chip:hover{border-color:#c4b5fd;background:#f5f3ff}
 .cutout-preview{max-width:100%;border-radius:12px;border:1px solid var(--line);background:repeating-conic-gradient(#e5e7eb 0% 25%,#fff 0% 50%) 0 0/22px 22px}
 input[type=range]{width:180px;vertical-align:middle}
+
+/* 第二轮智能化 */
+.best-cell{background:#f0fdf4;font-weight:700}
+.bottom-nav{display:none}
+html[data-theme="dark"]{--bg:#101116;--card:#1b1c22;--ink:#eceef2;--muted:#9aa1ad;--line:#2c2e37}
+html[data-theme="dark"] body{background:var(--bg);color:var(--ink)}
+html[data-theme="dark"] .btn,html[data-theme="dark"] .tabs button,html[data-theme="dark"] .chip,
+html[data-theme="dark"] .pcard,html[data-theme="dark"] .rec-card,html[data-theme="dark"] .gitem,
+html[data-theme="dark"] .drawer,html[data-theme="dark"] .msg .mini,html[data-theme="dark"] .style-card,
+html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#22232b;color:var(--ink);border-color:var(--line)}
+html[data-theme="dark"] .tabs button.active{background:#eceef2;color:#17181c}
+html[data-theme="dark"] .kv .item,html[data-theme="dark"] .saved-link,html[data-theme="dark"] .copy-chip,
+html[data-theme="dark"] .msg.bot,html[data-theme="dark"] .upload-zone{background:#22232b}
+html[data-theme="dark"] .badge{background:#2c2e37;color:#d6dae1}
+html[data-theme="dark"] .badge.pf{background:#eceef2;color:#17181c}
+html[data-theme="dark"] .notebox{background:#2a2415;border-color:#57501f;color:#e8dfc0}
+html[data-theme="dark"] .warnbox{background:#33191b;border-color:#5f272c;color:#f3c2c2}
+html[data-theme="dark"] .best-cell{background:#14301d}
+html[data-theme="dark"] a{color:#7db3ff}
+html[data-theme="dark"] th{background:#000}
+html[data-theme="dark"] .progress,html[data-theme="dark"] .score-bar{background:#2c2e37}
+/* 卡片密度优化 */
+.pcard{padding:12px}.pcard .badges{margin:7px 0}.pcard .signal{-webkit-line-clamp:1}
+@media(max-width:640px){
+  body{padding-bottom:64px}
+  .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:35;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  .bottom-nav button{flex:1;border:none;background:none;font-size:13px;padding:8px 2px;border-radius:10px;color:var(--muted);cursor:pointer}
+  .bottom-nav button.active{background:#f5f3ff;color:#5b21b6;font-weight:700}
+  html[data-theme="dark"] .bottom-nav button.active{background:#2c2440;color:#c4b5fd}
+  .top-actions .btn{padding:7px 9px;font-size:13px}
+}

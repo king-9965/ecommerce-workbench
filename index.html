@@ -21,6 +21,7 @@
     </div>
   </div>
   <div class="top-actions">
+    <button id="guideBtn" class="btn" title="新手引导">❓ 新手引导</button>
     <button id="themeBtn" class="btn" title="深色模式">🌙 深色</button>
     <button id="exportBtn" class="btn primary">⬇ 一键导出 Excel</button>
   </div>
@@ -129,6 +130,16 @@
   <button id="drawerClose" class="drawer-close">✕ 关闭</button>
   <div id="drawerBody"></div>
 </aside>
+
+<div id="guideOverlay" class="guide-overlay hidden">
+  <div class="guide-card">
+    <div id="guideBody"></div>
+    <div class="linkrow" style="justify-content:center;margin-top:16px">
+      <button class="btn" id="guideSkip">跳过</button>
+      <button class="btn primary" id="guideNext">下一步</button>
+    </div>
+  </div>
+</div>
 
 <nav class="bottom-nav" id="bottomNav">
   <button data-tab="board" class="active">榜单</button>

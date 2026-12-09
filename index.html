@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>电商全品工作台</title>
+<meta name="description" content="拼多多 / 京东 / 抖音 / 淘宝天猫四平台电商选品工作台：榜单、爆款拆解、利润测算、货源、上架清单、测款复盘、素材一键生成">
+<link rel="stylesheet" href="css/style.css">
+<!-- SheetJS：导出 .xlsx（需联网加载 CDN；离线时自动降级为 CSV） -->
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+<!-- JSZip：素材打包下载（需联网；离线时逐张下载） -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">🛒</div>
+    <div>
+      <h1>电商全品工作台</h1>
+      <p id="weekLabel" class="sub"></p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button id="exportBtn" class="btn primary">⬇ 一键导出 Excel</button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="board" class="active">选品榜单</button>
+  <button data-tab="compare">四平台对比</button>
+  <button data-tab="checklist">行动清单</button>
+  <button data-tab="creative">素材生成</button>
+</nav>
+
+<main>
+  <!-- 榜单 -->
+  <section id="tab-board" class="tabpage active">
+    <div class="filters card">
+      <div class="chips" id="platformChips"></div>
+      <div class="filter-grid">
+        <input id="fSearch" type="search" placeholder="搜索单品 / 品类 / 关键词…">
+        <select id="fCategory"><option value="">全部品类</option></select>
+        <select id="fPrice">
+          <option value="">全部价格带</option>
+          <option value="0-50">¥50 以下</option>
+          <option value="50-100">¥50–100</option>
+          <option value="100-300">¥100–300</option>
+          <option value="300-1000">¥300–1000</option>
+          <option value="1000-999999">¥1000 以上</option>
+        </select>
+        <select id="fHeat">
+          <option value="">全部热度</option>
+          <option value="strong">强信号</option>
+          <option value="high">高热度</option>
+          <option value="medium">中热度</option>
+        </select>
+        <select id="fReturn">
+          <option value="">全部退货风险</option>
+          <option value="low">低风险</option>
+          <option value="medium">中风险</option>
+          <option value="high">高风险</option>
+        </select>
+        <select id="fHealth">
+          <option value="">全部利润健康度</option>
+          <option value="healthy">健康 ≥35%</option>
+          <option value="thin">偏薄 20–35%</option>
+          <option value="dangerous">危险 &lt;20%</option>
+        </select>
+        <select id="fVerdict">
+          <option value="">全部测款判断</option>
+          <option value="untested">未测款</option>
+          <option value="pending">待样本</option>
+          <option value="optimize">优化中</option>
+          <option value="scale">可放量</option>
+          <option value="stop">建议止损</option>
+        </select>
+        <select id="fSort">
+          <option value="rank">排序：平台排名</option>
+          <option value="marginDesc">贡献毛利率 高→低</option>
+          <option value="marginAsc">贡献毛利率 低→高</option>
+          <option value="returnAsc">退货率 低→高</option>
+          <option value="returnDesc">退货率 高→低</option>
+          <option value="priceAsc">参考价 低→高</option>
+          <option value="priceDesc">参考价 高→低</option>
+        </select>
+        <label class="fav-only"><input type="checkbox" id="fFav"> 只看收藏</label>
+      </div>
+      <p class="count" id="countText"></p>
+    </div>
+    <div id="productList" class="product-list"></div>
+    <p class="caliber">口径：公开信号选品清单，非各平台官方周销量排名；单品周销量未公开，无公开数据只给热度等级。退货率、拿货价为品类参考估算，上架前请复核竞品到手价与真实报价。</p>
+  </section>
+
+  <!-- 对比 -->
+  <section id="tab-compare" class="tabpage"></section>
+
+  <!-- 行动清单 -->
+  <section id="tab-checklist" class="tabpage"></section>
+
+  <!-- 素材生成 -->
+  <section id="tab-creative" class="tabpage"></section>
+</main>
+
+<!-- 单品详情抽屉 -->
+<div id="drawerMask" class="drawer-mask hidden"></div>
+<aside id="drawer" class="drawer hidden" aria-label="单品详情">
+  <button id="drawerClose" class="drawer-close">✕ 关闭</button>
+  <div id="drawerBody"></div>
+</aside>
+
+<footer>
+  <p>电商全品工作台 · 纯前端版（数据为导出时快照，用户状态保存在浏览器 localStorage）</p>
+</footer>
+
+<script src="js/data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

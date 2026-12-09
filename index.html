@@ -27,6 +27,9 @@
 
 <nav class="tabs" id="tabs">
   <button data-tab="board" class="active">选品榜单</button>
+  <button data-tab="smart">🧠 智能推荐</button>
+  <button data-tab="assistant">💬 智能助手</button>
+  <button data-tab="alerts">🔔 预警 <span id="alertBadge" class="alert-badge hidden"></span></button>
   <button data-tab="compare">四平台对比</button>
   <button data-tab="checklist">行动清单</button>
   <button data-tab="creative">素材生成</button>
@@ -76,6 +79,7 @@
         </select>
         <select id="fSort">
           <option value="rank">排序：平台排名</option>
+          <option value="smartDesc">🧠 智能分 高→低</option>
           <option value="marginDesc">贡献毛利率 高→低</option>
           <option value="marginAsc">贡献毛利率 低→高</option>
           <option value="returnAsc">退货率 低→高</option>
@@ -90,6 +94,15 @@
     <div id="productList" class="product-list"></div>
     <p class="caliber">口径：公开信号选品清单，非各平台官方周销量排名；单品周销量未公开，无公开数据只给热度等级。退货率、拿货价为品类参考估算，上架前请复核竞品到手价与真实报价。</p>
   </section>
+
+  <!-- 智能推荐 -->
+  <section id="tab-smart" class="tabpage"></section>
+
+  <!-- 智能助手 -->
+  <section id="tab-assistant" class="tabpage"></section>
+
+  <!-- 预警中心 -->
+  <section id="tab-alerts" class="tabpage"></section>
 
   <!-- 对比 -->
   <section id="tab-compare" class="tabpage"></section>

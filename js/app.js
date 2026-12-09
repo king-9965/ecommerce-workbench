@@ -155,6 +155,7 @@ function filteredProducts() {
       case 'returnDesc': return (b.returnLow + b.returnHigh) - (a.returnLow + a.returnHigh);
       case 'priceAsc': return a.priceLow - b.priceLow;
       case 'priceDesc': return b.priceLow - a.priceLow;
+      case 'smartDesc': return smartScore(b).total - smartScore(a).total;
       default: return pfOrder[a.platform] - pfOrder[b.platform] || a.rank - b.rank;
     }
   });
@@ -173,6 +174,7 @@ function renderBoard() {
       '<span class="badge risk-' + p.returnRisk + '">退货 ' + esc(p.returnText) + '</span>' +
       '<span class="badge ' + pr.health + '">毛利 ' + pr.marginPct.toFixed(1) + '% · ' + pr.healthLabel + '</span>' +
       '<span class="badge ' + v + '">' + VERDICT[v] + '</span>' +
+      '<span class="badge ' + (smartScore(p).total >= 75 ? 'smart-hot' : 'smart') + '">🧠 智能分 ' + smartScore(p).total + '</span>' +
       (ex.doneCount ? '<span class="badge">执行 ' + ex.doneCount + '/' + ex.total + ' 步</span>' : '') +
       (state.follow[p.id] && state.follow[p.id] !== 'none' ? '<span class="badge">' + FOLLOW[state.follow[p.id]] + '</span>' : '') +
       '</div>' +
@@ -629,7 +631,9 @@ function bindCreative() {
     var f = e.target.files[0]; if (!f) return;
     loadImageFile(f, function (img) {
       creative.refColor = dominantColor(img);
-      $('#crRefInfo').innerHTML = '参考图主色：<span style="display:inline-block;width:18px;height:18px;border-radius:4px;vertical-align:middle;background:' + creative.refColor + '"></span> ' + creative.refColor + '（生成时用作强调色）';
+      var an = analyzeRefImage(img);
+      $('#crRefInfo').innerHTML = '参考图主色：<span style="display:inline-block;width:18px;height:18px;border-radius:4px;vertical-align:middle;background:' + creative.refColor + '"></span> ' + creative.refColor +
+        '<br>风格分析：' + an.brightness + ' · ' + an.saturation + ' · ' + an.density + '<br>差异化建议：' + an.advice;
     });
   };
   $('#crProduct').onchange = function (e) { if (e.target.value) prefillCreative(byId(Number(e.target.value))); };
@@ -643,6 +647,9 @@ function bindCreative() {
     $('#' + id).addEventListener('input', checkExtreme);
   });
   $('#crGenerate').onclick = generateCreative;
+  $('#crCopyGen').onclick = renderCopyVariants;
+  $('#crTol').addEventListener('input', function (e) { $('#crTolVal').textContent = e.target.value; });
+  $('#crCutout').onclick = doCutout;
   $('#crDownloadAll').onclick = downloadAllCreative;
 }
 function checkExtreme() {
@@ -839,6 +846,7 @@ function generateCreative() {
   var longC = makeCanvas(750, 1000 * screenCanvases.length), lx = longC.getContext('2d');
   screenCanvases.forEach(function (c, i) { lx.drawImage(c, 0, i * 1000); });
   add(longC, '详情长图（8屏拼接）', '详情长图.png');
+  add(drawMainImage(1080, 1920, style, mainImg, inp, 'sell'), '主图视频封面 9:16（抖音）', '视频封面-1080x1920.png');
 
   creative.results = results;
   $('#crGallery').innerHTML = results.map(function (r, i) {
@@ -880,10 +888,386 @@ function downloadAllCreative() {
   }
 }
 
+
+/* ============================================================
+ * 智能化升级：智能选品评分 / 智能推荐 / 智能助手 / 预警中心 / 素材增强
+ * 评分公式（0-100）：热度25 + 贡献毛利25 + 退货风险(反向)20
+ *                   + 价格带适配10 + 季节窗口10 + 货源难度(反向)10
+ * ============================================================ */
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function smartScore(p) {
+  var pr = productProfit(p);
+  var heat = p.heatLevel === 'strong' ? 25 : (p.heatLevel === 'high' ? 18 : 11);
+  var margin = clamp(pr.marginPct, 0, 50) / 50 * 25;
+  var retMid = (num(p.returnLow) + num(p.returnHigh)) / 2;
+  var ret = clamp(1 - retMid / 80, 0, 1) * 20;
+  var midPrice = (p.priceLow + p.priceHigh) / 2;
+  var price = (midPrice >= 30 && midPrice <= 300) ? 10 : (midPrice <= 1000 ? 8 : (midPrice < 30 ? 6 : 4));
+  var now = new Date(), md = (now.getMonth() + 1) * 100 + now.getDate();
+  var text = p.name + p.category;
+  var season = 6, seasonNote = '常规品类，无明显季节窗口';
+  if (/圣诞|平安果/.test(text)) {
+    if (md <= 1218) { season = 9; seasonNote = '圣诞窗口内，12月18日前完成发货承诺'; }
+    else if (md <= 1225) { season = 4; seasonNote = '圣诞临近，只卖现货，文案转新年'; }
+    else { season = 1; seasonNote = '圣诞已过，季节窗口关闭'; }
+  } else if (/年货|坚果|礼盒|特产/.test(text)) {
+    season = md >= 1201 || md <= 131 ? 9 : 6; seasonNote = '年货节蓄水/放量窗口';
+  } else if (/羽绒|保暖|取暖|暖|雪地|冲锋|抓绒|防寒/.test(text)) {
+    season = (md >= 1101 || md <= 228) ? 9 : 4; seasonNote = '冬季保暖刚需窗口';
+  } else if (/国补|手机|家电|电视|冰箱|空调|洗衣/.test(text)) {
+    season = md <= 1231 ? 9 : 5; seasonNote = '国补12月31日截止，额度先到先得';
+  }
+  var sourcing = 9, sourcingNote = '1688可找同款，注意比价验厂';
+  if (/迪卡侬|波司登|鸭鸭|坦博尔|德施曼|旗舰|品牌|iPhone|华为|小米|大疆/.test(text)) { sourcing = 4; sourcingNote = '品牌品：须走授权/经销渠道，货源难度高'; }
+  else if (/生鲜|柑橘|水果|鲜|食品/.test(text)) { sourcing = 5; sourcingNote = '生鲜食品：保质期/冷链/坏果损耗要算清'; }
+  else if (midPrice > 1000) { sourcing = 6; sourcingNote = '大件/高客单：压货资金与售后成本高'; }
+  var dims = [
+    { k: '热度信号', v: heat, max: 25 }, { k: '贡献毛利', v: margin, max: 25 },
+    { k: '退货风险低', v: ret, max: 20 }, { k: '价格带适配', v: price, max: 10 },
+    { k: '季节窗口', v: season, max: 10 }, { k: '货源易得', v: sourcing, max: 10 }
+  ];
+  var total = Math.round(clamp(dims.reduce(function (a, d) { return a + d.v; }, 0), 0, 100));
+  var reasons = [], risks = [];
+  if (heat >= 18) reasons.push(HEAT[p.heatLevel] + '：' + p.heatSignal.slice(0, 42) + '…');
+  if (pr.marginPct >= 35) reasons.push('贡献毛利率 ' + pr.marginPct.toFixed(1) + '% 健康，保本ROI ' + (pr.breakevenRoi ? pr.breakevenRoi.toFixed(2) : '—'));
+  if (retMid <= 15) reasons.push('退货率估算仅 ' + p.returnText + '，损耗低');
+  if (season >= 9) reasons.push(seasonNote);
+  if (pr.marginPct < 20) risks.push('贡献毛利率仅 ' + pr.marginPct.toFixed(1) + '%（危险区），先压成本或提价再投');
+  if (retMid >= 35) risks.push('退货率估算 ' + p.returnText + ' 偏高，利润测算务必摊退货损耗');
+  if (sourcing <= 5) risks.push(sourcingNote);
+  if (season <= 4) risks.push(seasonNote);
+  var next = pr.marginPct < 20 ? '先询价压成本，毛利率过20%再上架' :
+    (sourcing <= 4 ? '先确认品牌授权渠道，再谈价格' :
+    (judgeTest(p).verdict === 'scale' ? '测款已达标，按每日+20%~30%放量' : '询价3家→打样→按执行清单上架测款'));
+  return { total: total, dims: dims, reasons: reasons, risks: risks, next: next, seasonNote: seasonNote, sourcingNote: sourcingNote };
+}
+function estFirstOrder(p) { return Math.round(num(profitInputs(p).purchaseCost) * 50); }
+
+/* ---------- 智能推荐 ---------- */
+var smartFilter = { platform: '', budget: 0 };
+function renderSmart() {
+  var list = D.products.filter(function (p) {
+    if (smartFilter.platform && p.platform !== smartFilter.platform) return false;
+    if (smartFilter.budget && estFirstOrder(p) > smartFilter.budget) return false;
+    return true;
+  }).map(function (p) { return { p: p, s: smartScore(p) }; })
+    .sort(function (a, b) { return b.s.total - a.s.total; }).slice(0, 10);
+  $('#tab-smart').innerHTML =
+    '<div class="card"><h3>🧠 本周智能推荐 TOP10</h3>' +
+    '<p style="color:var(--muted)">综合分 = 热度25 + 贡献毛利25 + 退货风险低20 + 价格带适配10 + 季节窗口10 + 货源易得10。分数随你填入的真实成本、当前日期动态变化。</p>' +
+    '<div class="filter-grid"><select id="smPlatform"><option value="">全部平台</option>' +
+    Object.keys(PF).map(function (k) { return '<option value="' + k + '"' + (smartFilter.platform === k ? ' selected' : '') + '>' + PF[k] + '</option>'; }).join('') + '</select>' +
+    '<select id="smBudget"><option value="0">不限预算</option>' +
+    [3000, 5000, 10000, 30000].map(function (b) { return '<option value="' + b + '"' + (smartFilter.budget === b ? ' selected' : '') + '>首单预算 ≤ ¥' + b.toLocaleString() + '（按50件估算）</option>'; }).join('') +
+    '</select></div></div>' +
+    '<div class="rec-grid">' + list.map(function (it, i) {
+      var p = it.p, s = it.s, pr = productProfit(p);
+      var color = s.total >= 75 ? '#16a34a' : (s.total >= 60 ? '#d97706' : '#dc2626');
+      return '<article class="rec-card" data-rec="' + p.id + '"><div class="rec-top"><div>' +
+        '<div style="color:var(--muted);font-size:12px">推荐 #' + (i + 1) + ' · ' + PF[p.platform] + ' TOP' + p.rank + '</div>' +
+        '<h3 style="margin:4px 0">' + esc(p.name) + '</h3>' +
+        '<div class="badges"><span class="badge">¥' + esc(p.priceText) + '</span><span class="badge ' + pr.health + '">毛利 ' + pr.marginPct.toFixed(1) + '%</span>' +
+        '<span class="badge risk-' + p.returnRisk + '">退货 ' + esc(p.returnText) + '</span><span class="badge">首单约 ' + money(estFirstOrder(p)) + '</span></div></div>' +
+        '<div class="score-ring" style="background:' + color + '">' + s.total + '<small>智能分</small></div></div>' +
+        '<div class="score-bar"><i style="width:' + s.total + '%"></i></div>' +
+        s.dims.map(function (d) { return '<div class="dim-row"><span>' + d.k + '</span><span>' + d.v.toFixed(1) + ' / ' + d.max + '</span></div>'; }).join('') +
+        (s.reasons.length ? '<p style="margin:9px 0 4px"><b>推荐理由：</b>' + esc(s.reasons.join('；')) + '</p>' : '') +
+        (s.risks.length ? '<p style="margin:4px 0;color:#991b1b"><b>主要风险：</b>' + esc(s.risks.join('；')) + '</p>' : '') +
+        '<p style="margin:4px 0"><b>下一步：</b>' + esc(s.next) + '</p></article>';
+    }).join('') + '</div>' +
+    '<p class="caliber">智能分是基于公开信号与估算口径的决策参考，不是销量预测；填入真实拿货价后分数更准。</p>';
+  $('#smPlatform').onchange = function (e) { smartFilter.platform = e.target.value; renderSmart(); };
+  $('#smBudget').onchange = function (e) { smartFilter.budget = Number(e.target.value); renderSmart(); };
+  $all('[data-rec]').forEach(function (c) { c.onclick = function () { openDetail(Number(c.dataset.rec)); }; });
+}
+
+/* ---------- 智能助手（规则引擎，引用工作台真实数据） ---------- */
+var chatLog = [];
+function miniCard(p) {
+  var s = smartScore(p), pr = productProfit(p);
+  return '<span class="mini" data-mini="' + p.id + '"><b>' + esc(p.name) + '</b>（' + PF[p.platform] + '）<br>🧠 ' + s.total + ' 分 · ¥' + esc(p.priceText) +
+    ' · 毛利 ' + pr.marginPct.toFixed(1) + '% · 退货 ' + esc(p.returnText) + ' · 首单约 ' + money(estFirstOrder(p)) + '</span>';
+}
+function topBy(fn, n, filter) {
+  return D.products.filter(filter || function () { return true; })
+    .sort(function (a, b) { return fn(b) - fn(a); }).slice(0, n || 3);
+}
+function assistantAnswer(q) {
+  var text = q.trim();
+  var pfKey = /拼多多/.test(text) ? 'pdd' : (/京东/.test(text) ? 'jd' : (/抖音/.test(text) ? 'dy' : (/淘宝|天猫/.test(text) ? 'tb' : '')));
+  var budgetM = text.match(/预算\s*([0-9]+(?:\.[0-9]+)?)\s*(万|千|k|K)?/);
+  var budget = budgetM ? parseFloat(budgetM[1]) * (budgetM[2] === '万' ? 10000 : (budgetM[2] ? 1000 : 1)) : 0;
+  /* 单品能不能投：按品名/搜索词匹配 */
+  var hit = D.products.filter(function (p) {
+    var kw = p.breakdown.searchKeyword || '';
+    return (kw && text.indexOf(kw) >= 0) || text.indexOf(p.name.slice(0, 4)) >= 0;
+  }).sort(function (a, b) { return smartScore(b).total - smartScore(a).total; })[0];
+  if (hit && /能不能|能投|可以做|值得|怎么样|如何/.test(text)) {
+    var s = smartScore(hit), pr = productProfit(hit), v = judgeTest(hit);
+    var verdict = s.total >= 75 ? '✅ 值得做' : (s.total >= 60 ? '🟡 可以小步测' : '🔴 不建议优先做');
+    return { text: verdict + '：「' + hit.name + '」智能分 ' + s.total + '（' + PF[hit.platform] + ' TOP' + hit.rank + '）\n' +
+      '毛利率 ' + pr.marginPct.toFixed(1) + '%，保本ROI ' + (pr.breakevenRoi ? pr.breakevenRoi.toFixed(2) : '无法保本') +
+      '，退货估算 ' + hit.returnText + '，测款状态：' + VERDICT[v.verdict] + '。\n' +
+      (s.reasons.length ? '理由：' + s.reasons.join('；') + '\n' : '') +
+      (s.risks.length ? '风险：' + s.risks.join('；') + '\n' : '') +
+      '下一步：' + s.next + '。点下面卡片看完整拆解。', cards: [hit] };
+  }
+  if (/圣诞/.test(text)) {
+    var now = new Date(), md = (now.getMonth() + 1) * 100 + now.getDate();
+    var list = topBy(function (p) { return smartScore(p).total; }, 3, function (p) { return /圣诞|平安果|礼盒/.test(p.name + p.category); });
+    var advice = md <= 1218 ? '还能做：12月18日前完成发货承诺，圣诞品抓紧上架蓄水。' :
+      (md <= 1225 ? '谨慎做：圣诞临近，只卖现货、承诺时效，文案同步转新年/年货。' : '圣诞窗口已过：转做年货礼盒和新年礼赠。');
+    return { text: '🎄 ' + advice + '\n相关高分品：', cards: list };
+  }
+  if (/退货/.test(text)) {
+    var low = topBy(function (p) { return -(p.returnLow + p.returnHigh); }, 5, function (p) { return !pfKey || p.platform === pfKey; });
+    return { text: '退货率估算最低的品（品类参考口径）：', cards: low };
+  }
+  if (/毛利|利润|赚钱/.test(text)) {
+    var hi = topBy(function (p) { return productProfit(p).marginPct; }, 5, function (p) { return !pfKey || p.platform === pfKey; });
+    return { text: '贡献毛利率最高的品（已摊退货损耗，填真实成本后更准）：', cards: hi };
+  }
+  if (budget || pfKey || /选什么|推荐|做什么品|选品/.test(text)) {
+    var rec = topBy(function (p) { return smartScore(p).total; }, 5, function (p) {
+      if (pfKey && p.platform !== pfKey) return false;
+      if (budget && estFirstOrder(p) > budget) return false;
+      return true;
+    });
+    if (!rec.length) return { text: '这个预算/平台组合下没有匹配的品，试着放宽预算，或去掉平台限制。', cards: [] };
+    return { text: (budget ? '预算 ¥' + budget.toLocaleString() + '（首单50件估算）' : '') + (pfKey ? '在' + PF[pfKey] : '') +
+      '最值得做的品（按智能分）：\n建议先挑第1个询价打样，毛利率过20%再上架测款。', cards: rec };
+  }
+  if (/双12|双十二|活动|节点|年货|国补/.test(text)) {
+    return { text: '近期关键节点：\n' + alertEvents().map(function (e) {
+      return '· ' + e.dateText + ' ' + e.title + '（' + (e.days >= 0 ? '还有 ' + e.days + ' 天' : '已过 ' + (-e.days) + ' 天') + '）';
+    }).join('\n') + '\n详情看「预警」标签页。', cards: [] };
+  }
+  if (/测款|放量|止损/.test(text)) {
+    var tested = D.products.filter(function (p) { return judgeTest(p).verdict !== 'untested'; });
+    if (!tested.length) return { text: '还没有录入测款数据的品。先选一个智能分高的品上架测款，跑够500展现后在单品详情里录入第一轮数据，我再帮你判断放量还是止损。', cards: topBy(function (p) { return smartScore(p).total; }, 3) };
+    return { text: '已测款品的判断：\n' + tested.map(function (p) {
+      return '· ' + p.name + '：' + VERDICT[judgeTest(p).verdict] + '——' + judgeTest(p).actions[0];
+    }).join('\n'), cards: tested.slice(0, 3) };
+  }
+  return { text: '我可以帮你：\n· 「预算5000做抖音选什么」——按预算+平台推荐\n· 「退货率低的品」「毛利最高的品」\n· 「抓绒衣能不能投」——报品名给结论\n· 「圣诞品还能做吗」「最近有什么活动节点」\n· 「测款怎么样」——看放量/止损判断\n先给你本周智能分最高的3个品：',
+    cards: topBy(function (p) { return smartScore(p).total; }, 3) };
+}
+function renderAssistant() {
+  if (!chatLog.length) chatLog.push({ role: 'bot', text: '你好，我是工作台智能助手。问我选品、预算、退货、毛利、活动节点，或者报个品名问我能不能投。', cards: [] });
+  $('#tab-assistant').innerHTML =
+    '<div class="card"><h3>💬 智能决策助手</h3>' +
+    '<p style="color:var(--muted)">基于工作台80个单品的真实数据与你的利润/测款记录作答（本地规则引擎，不联网）。</p>' +
+    '<div class="preset-row">' +
+    ['预算5000做抖音选什么', '退货率低的品', '毛利最高的品', '圣诞品还能做吗', '最近有什么活动节点', '测款怎么样'].map(function (q) {
+      return '<button class="chip" data-preset="' + q + '">' + q + '</button>';
+    }).join('') + '</div>' +
+    '<div class="chat-box" id="chatBox"></div>' +
+    '<div class="ask-row"><input id="askInput" type="text" placeholder="输入问题，如：预算1万做拼多多选什么 / 羽绒服能不能投">' +
+    '<button class="btn primary" id="askBtn">发送</button></div></div>';
+  drawChat();
+  $all('[data-preset]').forEach(function (b) { b.onclick = function () { askAssistant(b.dataset.preset); }; });
+  $('#askBtn').onclick = function () { var v = $('#askInput').value; if (v.trim()) { $('#askInput').value = ''; askAssistant(v); } };
+  $('#askInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#askBtn').click(); });
+}
+function drawChat() {
+  var box = $('#chatBox'); if (!box) return;
+  box.innerHTML = chatLog.map(function (m) {
+    return '<div class="msg ' + m.role + '">' + esc(m.text) + (m.cards || []).map(miniCard).join('') + '</div>';
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+  $all('[data-mini]').forEach(function (c) { c.onclick = function () { openDetail(Number(c.dataset.mini)); }; });
+}
+function askAssistant(q) {
+  chatLog.push({ role: 'user', text: q, cards: [] });
+  var a = assistantAnswer(q);
+  chatLog.push({ role: 'bot', text: a.text, cards: a.cards });
+  drawChat();
+}
+
+/* ---------- 预警中心 ---------- */
+function alertEvents() {
+  var y = new Date().getFullYear();
+  var defs = [
+    { m: 12, d: 14, title: '双12收官', detail: '淘宝/天猫双12至12月14日23:59，京东至12月13日；收官后转年货蓄水，别再按大促价备货。' },
+    { m: 12, d: 18, title: '圣诞发货承诺截止', detail: '圣诞品12月18日前完成发货承诺，之后只卖现货并转新年文案。' },
+    { m: 12, d: 20, title: '圣诞品只卖现货', detail: '12月20日后圣诞专属品停止备货，清仓或转新年礼赠。' },
+    { m: 12, d: 21, title: '年货节预热', detail: '坚果/特产礼盒、家庭消耗囤货装开始蓄水，腊月两周是高峰。' },
+    { m: 12, d: 25, title: '圣诞节', detail: '圣诞需求当日见顶后快速回落。' },
+    { m: 12, d: 31, title: '国补截止', detail: '国家补贴12月31日截止、额度先到先得；国补品提前核资格与到手价。' },
+    { m: 1, d: 1, title: '元旦', detail: '跨年礼赠与年货节衔接，礼盒装放量。', nextYear: true }
+  ];
+  var today = new Date(); today.setHours(0, 0, 0, 0);
+  return defs.map(function (e) {
+    var dt = new Date(e.nextYear ? y + 1 : y, e.m - 1, e.d);
+    var days = Math.round((dt - today) / 86400000);
+    return { title: e.title, detail: e.detail, days: days, dateText: (e.m) + '月' + e.d + '日' };
+  }).sort(function (a, b) { return a.days - b.days; });
+}
+function collectAlerts() {
+  var items = [];
+  alertEvents().forEach(function (e) {
+    if (e.days >= 0 && e.days <= 21) items.push({ level: e.days <= 3 ? 'urgent' : 'soon', ico: '📅',
+      title: e.title + '（' + e.dateText + '）', detail: e.detail, days: e.days });
+  });
+  D.products.forEach(function (p) {
+    var followed = state.favorites[p.id] || (state.follow[p.id] && state.follow[p.id] !== 'none' && state.follow[p.id] !== 'dropped');
+    if (followed && productProfit(p).marginPct < 20) items.push({ level: 'urgent', ico: '💸', pid: p.id,
+      title: '利润预警：' + p.name, detail: '贡献毛利率仅 ' + productProfit(p).marginPct.toFixed(1) + '%，低于20%经验线。压成本/提价/修正退货率后再投。', days: null });
+    var ex = execState(p);
+    if (ex.startDate && ex.doneCount > 0 && !testRounds(p).length) {
+      var started = new Date(ex.startDate + 'T00:00:00');
+      var d = Math.floor((Date.now() - started.getTime()) / 86400000);
+      if (d > 14) items.push({ level: 'soon', ico: '🧪', pid: p.id,
+        title: '测款提醒：' + p.name, detail: '已执行 ' + d + ' 天还没录测款数据。跑够500展现就录入第一轮，判断放量还是止损。', days: null });
+    }
+  });
+  var upd = D.updatedAt ? new Date(D.updatedAt) : null;
+  if (upd) {
+    var weeks = Math.floor((Date.now() - upd.getTime()) / (7 * 86400000));
+    items.push({ level: weeks >= 1 ? 'soon' : 'ok', ico: '🗂',
+      title: '数据新鲜度：' + D.weekLabel,
+      detail: weeks >= 1 ? '数据已是 ' + weeks + ' 周前的快照，联系 Muse 更新本周数据文件后重新部署。' : '数据为本周快照，可放心参考。', days: null });
+  }
+  return items;
+}
+function updateAlertBadge() {
+  var n = collectAlerts().filter(function (a) { return a.level === 'urgent'; }).length;
+  var el = $('#alertBadge'); if (!el) return;
+  el.textContent = n; el.classList.toggle('hidden', !n);
+}
+function renderAlerts() {
+  var items = collectAlerts();
+  $('#tab-alerts').innerHTML =
+    '<div class="card"><h3>🔔 预警中心</h3><p style="color:var(--muted)">活动节点按今天（' +
+    new Date().toLocaleDateString('zh-CN') + '）动态倒计时；利润与测款预警来自你的收藏/跟进与执行记录。</p>' +
+    (items.length ? items.map(function (a) {
+      return '<div class="alert-item"><div class="ico">' + a.ico + '</div><div><b>' + esc(a.title) + '</b>' +
+        '<div style="color:var(--muted)">' + esc(a.detail) + '</div>' +
+        (a.pid ? '<button class="btn small" data-alert-pid="' + a.pid + '">查看单品</button>' : '') + '</div>' +
+        (a.days !== null ? '<div class="days ' + a.level + '">' + (a.days === 0 ? '就是今天' : '还有 ' + a.days + ' 天') + '</div>' : '') + '</div>';
+    }).join('') : '<p>暂无预警，一切正常。</p>') + '</div>' +
+    '<div class="card"><h3>📅 全部活动节点</h3>' + alertEvents().map(function (e) {
+      return '<div class="alert-item"><div class="ico">📌</div><div><b>' + e.dateText + ' · ' + esc(e.title) + '</b>' +
+        '<div style="color:var(--muted)">' + esc(e.detail) + '</div></div>' +
+        '<div class="days ' + (e.days < 0 ? 'ok' : (e.days <= 3 ? 'urgent' : 'soon')) + '">' +
+        (e.days < 0 ? '已过 ' + (-e.days) + ' 天' : (e.days === 0 ? '就是今天' : '还有 ' + e.days + ' 天')) + '</div></div>';
+    }).join('') + '</div>';
+  $all('[data-alert-pid]').forEach(function (b) { b.onclick = function () { openDetail(Number(b.dataset.alertPid)); }; });
+  updateAlertBadge();
+}
+
+/* ---------- 素材增强：文案多版 / 抠图换背景 / 参考图分析 ---------- */
+function renderCopyVariants() {
+  var inp = creativeInputs();
+  var name = inp.name || '这款好物', pts = inp.pointList.length ? inp.pointList : ['核心卖点'];
+  var aud = inp.audience || '上班族', price = inp.eventPrice || inp.price;
+  var groups = [
+    { t: '痛点版', items: [aud + '的烦恼，一件解决', '还在为' + (inp.category || '挑选') + '纠结？试试' + name, pts[0] + '，告别将就'] },
+    { t: '数字版', items: [pts[0] + ' · ' + (pts[1] || '品质看得见'), name + (price ? ' ¥' + price + ' 起' : '') + '，性价比拉满', '3个理由选它：' + pts.slice(0, 3).join(' / ')] },
+    { t: '场景版', items: [aud + '必备 · ' + pts[0], '通勤/居家/送礼都合适', '把' + pts[0] + '带进日常'] },
+    { t: '促销版', items: [(inp.promo || '限时活动') + ' · ' + name, (price ? '到手价 ¥' + price + '，' : '') + '先到先得', pts[0] + '，活动价别错过'] }
+  ];
+  $('#crCopyOut').innerHTML = groups.map(function (g) {
+    return '<div class="copy-group"><h5>' + g.t + '（点一条设为主图大标题）</h5>' +
+      g.items.map(function (t) { return '<button class="copy-chip" data-copy="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>';
+  }).join('');
+  $all('[data-copy]').forEach(function (b) {
+    b.onclick = function () {
+      var rest = $('#crPoints').value.split('\n').slice(1).join('\n');
+      $('#crPoints').value = b.dataset.copy + (rest ? '\n' + rest : '');
+      checkExtreme();
+      b.textContent = '✓ 已设为主图大标题：' + b.dataset.copy;
+    };
+  });
+}
+function analyzeRefImage(img) {
+  var c = makeCanvas(60, 60), x = c.getContext('2d');
+  x.drawImage(img, 0, 0, 60, 60);
+  var d = x.getImageData(0, 0, 60, 60).data, bright = 0, sat = 0, edge = 0, n = 0, prev = null;
+  for (var i = 0; i < d.length; i += 4) {
+    var r = d[i], g = d[i + 1], b = d[i + 2];
+    var lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    bright += lum; sat += Math.max(r, g, b) - Math.min(r, g, b);
+    if (prev !== null && Math.abs(lum - prev) > 42) edge++;
+    prev = lum; n++;
+  }
+  bright /= n; sat /= n;
+  var density = edge / n;
+  return {
+    brightness: bright > 170 ? '整体偏亮（浅色底）' : (bright < 90 ? '整体偏暗（深色氛围）' : '明暗适中'),
+    saturation: sat > 70 ? '色彩浓烈、促销感强' : (sat < 28 ? '低饱和、高级克制' : '色彩适中'),
+    density: density > 0.16 ? '画面元素/文字偏多' : '画面干净、主体突出',
+    advice: (bright > 170 ? '你的首图可用深色标题条或彩色角标拉开差异；' : '你的首图可用浅色底+大产品图形成反差；') +
+      (density > 0.16 ? '对方信息密度高，你走「一个卖点+大图」极简路线更容易被看见。' : '对方走极简路线，你可用价格锚点+场景图补信息量。')
+  };
+}
+function cutoutCanvas(img, tolerance) {
+  var scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+  var w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+  var c = makeCanvas(w, h), x = c.getContext('2d');
+  x.drawImage(img, 0, 0, w, h);
+  var im = x.getImageData(0, 0, w, h), d = im.data;
+  /* 背景色取四角平均 */
+  var corners = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + w - 1) * 4];
+  var br = 0, bg = 0, bb = 0;
+  corners.forEach(function (i) { br += d[i]; bg += d[i + 1]; bb += d[i + 2]; });
+  br /= 4; bg /= 4; bb /= 4;
+  var tol = tolerance * 2.2;
+  var seen = new Uint8Array(w * h), queue = [];
+  function tryPush(px, py) {
+    if (px < 0 || py < 0 || px >= w || py >= h) return;
+    var idx = py * w + px; if (seen[idx]) return;
+    var i = idx * 4;
+    var dist = Math.sqrt(Math.pow(d[i] - br, 2) + Math.pow(d[i + 1] - bg, 2) + Math.pow(d[i + 2] - bb, 2));
+    if (dist <= tol) { seen[idx] = 1; queue.push(idx); }
+  }
+  for (var px = 0; px < w; px++) { tryPush(px, 0); tryPush(px, h - 1); }
+  for (var py = 0; py < h; py++) { tryPush(0, py); tryPush(w - 1, py); }
+  while (queue.length) {
+    var idx = queue.pop(), cx = idx % w, cy = (idx / w) | 0;
+    d[idx * 4 + 3] = 0;
+    tryPush(cx + 1, cy); tryPush(cx - 1, cy); tryPush(cx, cy + 1); tryPush(cx, cy - 1);
+  }
+  x.putImageData(im, 0, 0);
+  return c;
+}
+var BG_PRESETS = {
+  gradient: ['#f7fbff', '#cfe4ff'], home: ['#f6ead9', '#e8d3b5'],
+  festival: ['#b91c1c', '#7f1d1d'], premium: ['#3a3b44', '#17181c'], white: ['#ffffff', '#ffffff']
+};
+function doCutout() {
+  if (!creative.images.length) { alert('先上传产品图（白底/纯色背景效果最好）'); return; }
+  var img = creative.images[creative.mainIdx].img;
+  var tol = Number($('#crTol').value);
+  var cut = cutoutCanvas(img, tol);
+  var bgKey = $('#crBg').value, bg = BG_PRESETS[bgKey];
+  var comp = makeCanvas(cut.width, cut.height), x = comp.getContext('2d');
+  var g = x.createLinearGradient(0, 0, comp.width, comp.height);
+  g.addColorStop(0, bg[0]); g.addColorStop(1, bg[1]);
+  x.fillStyle = g; x.fillRect(0, 0, comp.width, comp.height);
+  x.drawImage(cut, 0, 0);
+  $('#crCutoutOut').innerHTML =
+    '<div class="gallery"><div class="gitem"><img class="cutout-preview" src="' + cut.toDataURL('image/png') + '"><div class="cap">透明底产品图</div>' +
+    '<button class="btn small" id="dlCut">下载透明PNG</button></div>' +
+    '<div class="gitem"><img src="' + comp.toDataURL('image/png') + '"><div class="cap">换背景效果图</div>' +
+    '<button class="btn small" id="dlComp">下载换背景图</button></div></div>' +
+    '<p style="color:var(--muted);font-size:13px">抠不干净就调高容差；产品边缘被吃掉就调低。复杂背景建议先拍白底图再抠。</p>';
+  $('#dlCut').onclick = function () { cut.toBlob(function (b) { downloadBlob(b, '产品透明底.png'); }, 'image/png'); };
+  $('#dlComp').onclick = function () { comp.toBlob(function (b) { downloadBlob(b, '产品换背景.png'); }, 'image/png'); };
+  /* 换背景图加入素材包结果，可打包下载 */
+  creative.results.push({ canvas: comp, cap: '抠图换背景图', file: '抠图换背景.png' });
+  creative.results.push({ canvas: cut, cap: '透明底产品图', file: '产品透明底.png' });
+  if ($('#crDownloadAll')) $('#crDownloadAll').disabled = false;
+}
+
+
 /* ---------- 页签与初始化 ---------- */
 function switchTab(name) {
   $all('#tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
   $all('.tabpage').forEach(function (s) { s.classList.toggle('active', s.id === 'tab-' + name); });
+  if (name === 'smart') renderSmart();
+  if (name === 'assistant') renderAssistant();
+  if (name === 'alerts') renderAlerts();
   if (name === 'compare') renderCompare();
   if (name === 'checklist') renderChecklist();
   if (name === 'creative' && !$('#tab-creative').innerHTML) renderCreative();
@@ -891,6 +1275,7 @@ function switchTab(name) {
 }
 document.addEventListener('DOMContentLoaded', function () {
   initBoard();
+  updateAlertBadge();
   $all('#tabs button').forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   $('#exportBtn').onclick = exportExcel;
   $('#drawerClose').onclick = closeDetail;

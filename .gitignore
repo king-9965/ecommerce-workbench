@@ -1,0 +1,14 @@
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 依赖与构建产物（本项目无构建步骤，预留）
+node_modules/
+dist/
+
+# 本地导出文件
+*.xlsx
+*.csv
+*.zip

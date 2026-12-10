@@ -5,6 +5,11 @@
 (function () {
 'use strict';
 var D = window.WORKBENCH_DATA;
+if (!D || !Array.isArray(D.products) || !D.products.length) {
+  document.body.innerHTML = '<main style="max-width:640px;margin:60px auto;padding:24px;font-family:sans-serif">' +
+    '<h1>电商全品工作台</h1><p>数据文件 js/data.js 未能加载，工作台无法启动。请确认 data.js 与 index.html 在同一项目目录后刷新；若在线访问，请稍后重试。</p></main>';
+  return;
+}
 var PF = { pdd: '拼多多', jd: '京东', dy: '抖音', tb: '淘宝/天猫' };
 var HEAT = { strong: '强信号', high: '高热度', medium: '中热度' };
 var RISK = { low: '退货低风险', medium: '退货中风险', high: '退货高风险' };
@@ -19,13 +24,75 @@ function defaultState() {
     sourcingLinks: {}, checklistDone: {}, creativeRecords: [], todoDone: {}, theme: '', stockCalc: {},
     promoCalc: {}, guideSeen: false, ledger: [], contacts: [], schedule: [] };
 }
-function loadState() {
-  try {
-    var s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
-    return Object.assign(defaultState(), s);
-  } catch (e) { return defaultState(); }
+function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+/* 旧版本/导入备份的字段类型可能不对，统一清洗，避免空数据或脏数据导致整页崩溃 */
+function sanitizeState(raw) {
+  var out = defaultState();
+  if (!isPlainObj(raw)) return out;
+  ['favorites', 'follow', 'profitInputs', 'execution', 'testRounds', 'competitorLinks',
+   'sourcingLinks', 'checklistDone', 'todoDone', 'stockCalc', 'promoCalc'].forEach(function (k) {
+    if (isPlainObj(raw[k])) out[k] = raw[k];
+  });
+  ['creativeRecords', 'ledger', 'contacts', 'schedule'].forEach(function (k) {
+    if (Array.isArray(raw[k])) out[k] = raw[k].filter(isPlainObj);
+  });
+  if (raw.theme === 'dark' || raw.theme === 'light') out.theme = raw.theme;
+  out.guideSeen = !!raw.guideSeen;
+  Object.keys(out.execution).forEach(function (id) {
+    var e = out.execution[id];
+    out.execution[id] = { done: isPlainObj(e && e.done) ? e.done : {}, startDate: (e && typeof e.startDate === 'string') ? e.startDate : '' };
+  });
+  ['testRounds', 'competitorLinks', 'sourcingLinks'].forEach(function (k) {
+    Object.keys(out[k]).forEach(function (id) {
+      out[k][id] = Array.isArray(out[k][id]) ? out[k][id].filter(isPlainObj) : [];
+    });
+  });
+  Object.keys(out.competitorLinks).forEach(function (id) {
+    out.competitorLinks[id].forEach(function (l) {
+      if (!Array.isArray(l.prices)) l.prices = [];
+      l.prices = l.prices.filter(function (x) { return isPlainObj(x) && isFinite(parseFloat(x.price)); });
+    });
+  });
+  Object.keys(out.profitInputs).forEach(function (id) {
+    if (!isPlainObj(out.profitInputs[id])) delete out.profitInputs[id];
+  });
+  /* 清理 30 天前的待办勾选，避免 localStorage 无限增长 */
+  var cutoff = Date.now() - 30 * 86400000;
+  Object.keys(out.todoDone).forEach(function (k) {
+    var t = Date.parse(k.replace(/-(\d)$/, '-0$1').replace(/-(\d)-/, '-0$1-'));
+    if (isFinite(t) && t < cutoff) delete out.todoDone[k];
+    if (!isPlainObj(out.todoDone[k])) delete out.todoDone[k];
+  });
+  return out;
 }
-function saveState() { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
+function loadState() {
+  try { return sanitizeState(JSON.parse(localStorage.getItem(LS_KEY) || '{}')); }
+  catch (e) { return defaultState(); }
+}
+var saveWarned = false;
+function saveState() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+  catch (e) {
+    if (!saveWarned) { saveWarned = true; showToast('⚠️ 本地保存失败（浏览器存储空间不足或被禁用），刷新后记录可能丢失，请到「设置」导出备份。'); }
+  }
+}
+function showToast(msg) {
+  var el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(function () { el.classList.remove('show'); }, 3600);
+}
+/* 只允许 http/https 链接，防 javascript: 等危险协议；无协议时自动补 https:// */
+function safeUrl(u) {
+  var t = String(u || '').trim();
+  if (!t) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) t = 'https://' + t;
+  try {
+    var url = new URL(t);
+    return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : null;
+  } catch (e) { return null; }
+}
 
 /* ---------- 工具 ---------- */
 function $(s, el) { return (el || document).querySelector(s); }
@@ -38,7 +105,7 @@ function byId(id) { return D.products.filter(function (p) { return p.id === id; 
 /* ---------- 利润测算（与托管版同公式） ---------- */
 function profitInputs(p) {
   var base = Object.assign({}, p.profit.inputs);
-  var saved = state.profitInputs[p.id] || {};
+  var saved = isPlainObj(state.profitInputs[p.id]) ? state.profitInputs[p.id] : {};
   Object.keys(saved).forEach(function (k) { if (saved[k] !== null && saved[k] !== undefined && saved[k] !== '') base[k] = saved[k]; });
   return base;
 }
@@ -68,9 +135,9 @@ function calcProfit(inp) {
 function productProfit(p) { return calcProfit(profitInputs(p)); }
 
 /* ---------- 测款判断 ---------- */
-function testRounds(p) { return state.testRounds[p.id] || []; }
+function testRounds(p) { return Array.isArray(state.testRounds[p.id]) ? state.testRounds[p.id] : []; }
 function judgeTest(p) {
-  var rounds = testRounds(p), th = p.testReview.thresholds, be = productProfit(p).breakevenRoi;
+  var rounds = testRounds(p), th = (p.testReview && p.testReview.thresholds) || { ctrLow: 2, addLow: 5, convLow: 2 }, be = productProfit(p).breakevenRoi;
   if (!rounds.length) return { verdict: 'untested', actions: ['先按执行清单阶段 3 测款：4 套主图同预算轮测，每套跑够 500–1000 展现再录入第一轮数据。'] };
   var last = rounds[rounds.length - 1];
   var actions = [];
@@ -107,6 +174,7 @@ function judgeTest(p) {
 /* ---------- 执行进度 ---------- */
 function execState(p) {
   var s = state.execution[p.id] || { done: {}, startDate: '' };
+  if (!isPlainObj(s.done)) s = { done: {}, startDate: s.startDate || '' };
   var total = 0, done = 0;
   p.execution.phases.forEach(function (ph) { ph.steps.forEach(function (st) { total++; if (s.done[st.key]) done++; }); });
   return { done: s.done, startDate: s.startDate || '', doneCount: done, total: total, pct: total ? Math.round(done / total * 100) : 0 };
@@ -170,9 +238,9 @@ function renderBoard() {
   var list = filteredProducts();
   $('#countText').textContent = '当前筛选 ' + list.length + ' 个单品（导出 Excel 导出的是当前筛选结果）';
   $('#productList').innerHTML = list.map(function (p) {
-    var pr = productProfit(p), ex = execState(p), v = judgeTest(p).verdict;
-    return '<article class="pcard' + (batchMode && batchSel[p.id] ? ' selected' : '') + '" data-id="' + p.id + '">' +
-      '<div class="row1">' + (batchMode ? '<input type="checkbox" class="sel-check" data-sel="' + p.id + '"' + (batchSel[p.id] ? ' checked' : '') + '>' : '') +
+    var pr = productProfit(p), ex = execState(p), v = judgeTest(p).verdict, sm = smartScore(p).total;
+    return     '<article class="pcard' + (batchMode && batchSel[p.id] ? ' selected' : '') + '" data-id="' + p.id + '" tabindex="0" role="button" aria-label="查看单品：' + esc(p.name) + '">' +
+      '<div class="row1">' + (batchMode ? '<input type="checkbox" class="sel-check" data-sel="' + p.id + '" aria-label="勾选 ' + esc(p.name) + '"' + (batchSel[p.id] ? ' checked' : '') + '>' : '') +
       '<h3>' + esc(p.name) + '</h3><span class="rank">#' + p.rank + '</span></div>' +
       '<div class="badges"><span class="badge pf">' + PF[p.platform] + '</span>' +
       '<span class="badge">' + esc(p.category) + '</span>' +
@@ -180,7 +248,7 @@ function renderBoard() {
       '<span class="badge risk-' + p.returnRisk + '">退货 ' + esc(p.returnText) + '</span>' +
       '<span class="badge ' + pr.health + '">毛利 ' + pr.marginPct.toFixed(1) + '% · ' + pr.healthLabel + '</span>' +
       '<span class="badge ' + v + '">' + VERDICT[v] + '</span>' +
-      '<span class="badge ' + (smartScore(p).total >= 75 ? 'smart-hot' : 'smart') + '">🧠 智能分 ' + smartScore(p).total + '</span>' +
+      '<span class="badge ' + (sm >= 75 ? 'smart-hot' : 'smart') + '">🧠 智能分 ' + sm + '</span>' +
       (ex.doneCount ? '<span class="badge">执行 ' + ex.doneCount + '/' + ex.total + ' 步</span>' : '') +
       (state.follow[p.id] && state.follow[p.id] !== 'none' ? '<span class="badge">' + FOLLOW[state.follow[p.id]] + '</span>' : '') +
       '</div>' +
@@ -188,7 +256,13 @@ function renderBoard() {
       (state.favorites[p.id] ? ' <span style="color:#f59e0b">★ 已收藏</span>' : '') + '</div>' +
       '<p class="signal">' + esc(p.heatSignal) + '</p>' +
       '<p class="meta">热度来源：' + esc(p.heatSource) + '</p></article>';
-  }).join('') || '<div class="card">没有符合筛选的单品，换个条件试试。</div>';
+  }).join('') || '<div class="card"><b>没有符合筛选的单品。</b><p style="color:var(--muted)">试试放宽价格带/热度条件，或清空全部筛选重新看。</p><button class="btn" id="clearFilters">清空全部筛选</button></div>';
+  var cf = $('#clearFilters');
+  if (cf) cf.onclick = function () {
+    curPlatform = ''; initBoardChips();
+    ['fSearch', 'fCategory', 'fPrice', 'fHeat', 'fReturn', 'fHealth', 'fVerdict'].forEach(function (id) { $('#' + id).value = ''; });
+    $('#fSort').value = 'rank'; $('#fFav').checked = false; renderBoard();
+  };
   $all('.pcard').forEach(function (c) {
     c.onclick = function (e) {
       if (batchMode) {
@@ -200,22 +274,30 @@ function renderBoard() {
       }
       openDetail(Number(c.dataset.id));
     };
+    c.onkeydown = function (e) {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === c) { e.preventDefault(); c.click(); }
+    };
   });
 }
 
 /* ---------- 单品详情 ---------- */
 var curId = null;
+var lastFocusEl = null;
 function openDetail(id) {
+  if ($('#drawer').classList.contains('hidden')) lastFocusEl = document.activeElement;
   curId = id;
   renderDetail();
   $('#drawer').classList.remove('hidden');
   $('#drawerMask').classList.remove('hidden');
   $('#drawer').scrollTop = 0;
+  var dc = $('#drawerClose'); if (dc) dc.focus();
 }
 function closeDetail() {
+  if ($('#drawer').classList.contains('hidden')) return;
   $('#drawer').classList.add('hidden');
   $('#drawerMask').classList.add('hidden');
   renderBoard();
+  if (lastFocusEl && document.contains(lastFocusEl)) lastFocusEl.focus();
 }
 function listHtml(arr) { return '<ol>' + (arr || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>'; }
 function priceSpark(prices) {
@@ -245,8 +327,8 @@ function compPriceHtml(l, i) {
           ' <button class="btn small" data-del-price="' + i + ':' + j + '" title="删除这条记录">×</button></span>';
       }).join('') + '</div>';
   } else html += '<div style="color:var(--muted)">还没有价格记录，隔几天记一次就能看竞品涨跌走势。</div>';
-  html += '<div class="linkrow"><input type="number" step="any" data-price-input="' + i + '" placeholder="今日竞品价（元）" style="flex:0 1 160px">' +
-    '<input type="date" data-price-date="' + i + '" value="' + new Date().toISOString().slice(0, 10) + '" style="flex:0 1 160px">' +
+  html +=       '<div class="linkrow"><input type="number" step="any" min="0" data-price-input="' + i + '" aria-label="今日竞品价" placeholder="今日竞品价（元）" style="flex:0 1 160px">' +
+    '<input type="date" data-price-date="' + i + '" aria-label="记录日期" value="' + isoToday() + '" style="flex:0 1 160px">' +
     '<button class="btn small" data-add-price="' + i + '">记录价格</button></div></div>';
   return html;
 }
@@ -254,7 +336,9 @@ function linksHtml(p, kind) {
   var links = (kind === 'competitor' ? state.competitorLinks[p.id] : state.sourcingLinks[p.id]) || [];
   if (!links.length) return '<p class="meta" style="color:var(--muted)">还没有保存的链接，在下方粘贴添加。</p>';
   return links.map(function (l, i) {
-    return '<div class="saved-link"><span style="flex:1"><a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.url) + '</a>' +
+    var href = safeUrl(l.url);
+    return '<div class="saved-link"><span style="flex:1">' +
+      (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + esc(l.url) + '</a>' : esc(l.url) + ' <small>（链接格式异常，未生成跳转）</small>') +
       (l.note ? '<br><small>' + esc(l.note) + '</small>' : '') +
       (l.price ? '<br><small>拿货价：' + esc(l.price) + '</small>' : '') +
       (kind === 'competitor' ? compPriceHtml(l, i) : '') +
@@ -263,6 +347,7 @@ function linksHtml(p, kind) {
 }
 function renderDetail() {
   var p = byId(curId); if (!p) return;
+  var drawerEl = $('#drawer'), keepScroll = drawerEl && !drawerEl.classList.contains('hidden') ? drawerEl.scrollTop : 0;
   var b = p.breakdown, s = p.sourcing, pr = productProfit(p), inp = profitInputs(p),
       ex = execState(p), jt = judgeTest(p), rounds = testRounds(p);
   var fav = !!state.favorites[p.id];
@@ -273,7 +358,7 @@ function renderDetail() {
     '<span class="badge risk-' + p.returnRisk + '">退货率估算 ' + esc(p.returnText) + '</span>' +
     '<span class="badge ' + pr.health + '">贡献毛利率 ' + pr.marginPct.toFixed(1) + '%</span>' +
     '<span class="badge ' + jt.verdict + '">' + VERDICT[jt.verdict] + '</span></div>';
-  html += '<div class="follow-row"><button class="star' + (fav ? ' on' : '') + '" id="favBtn" title="收藏">★</button>' +
+  html += '<div class="follow-row"><button class="star' + (fav ? ' on' : '') + '" id="favBtn" title="收藏" aria-label="' + (fav ? '取消收藏' : '收藏这个单品') + '" aria-pressed="' + fav + '">★</button>' +
     '<label>跟进状态 <select id="followSel">' + Object.keys(FOLLOW).map(function (k) {
       return '<option value="' + k + '"' + ((state.follow[p.id] || 'none') === k ? ' selected' : '') + '>' + FOLLOW[k] + '</option>';
     }).join('') + '</select></label>' +
@@ -289,7 +374,7 @@ function renderDetail() {
   html += '<div class="sec"><h3>爆款拆解（九项）</h3>' +
     '<h4>1 · 链接（找竞品）</h4><p>搜索关键词：<b>' + esc(b.searchKeyword) + '</b></p><p>' + esc(b.findLinkMethod) + '</p>' +
     '<div id="compLinks">' + linksHtml(p, 'competitor') + '</div>' +
-    '<div class="linkrow"><input type="url" id="compUrl" placeholder="粘贴竞品链接"><input type="text" id="compNote" placeholder="备注（价格/SKU/销量）"><button class="btn small" id="addComp">保存竞品链接</button></div>' +
+    '<div class="linkrow"><input type="url" id="compUrl" aria-label="竞品链接" placeholder="粘贴竞品链接"><input type="text" id="compNote" aria-label="竞品备注" placeholder="备注（价格/SKU/销量）"><button class="btn small" id="addComp">保存竞品链接</button></div>' +
     '<h4>2 · SKU 结构</h4><p>' + esc(b.skuText) + '</p>' +
     '<h4>3 · 标题</h4><p>' + esc(b.titleFormula) + '</p><p>示例：<b>' + esc(b.titleExample) + '</b></p>' +
     '<h4>4 · 价格打法</h4><p>锚点价：' + esc(b.anchorPrice) + '<br>日常价：' + esc(b.dailyPrice) + '<br>活动到手价：' + esc(b.eventPrice) + '</p><p>' + esc(b.priceNote) + '</p>' +
@@ -328,7 +413,7 @@ function renderDetail() {
     (s.seasonalNote ? '<div class="notebox">' + esc(s.seasonalNote) + '</div>' : '') +
     '<h4>供应商筛选清单</h4>' + listHtml(s.checklist) +
     '<h4>已存货源链接</h4><div id="srcLinks">' + linksHtml(p, 'sourcing') + '</div>' +
-    '<div class="linkrow"><input type="url" id="srcUrl" placeholder="粘贴 1688/供应商链接"><input type="text" id="srcNote" placeholder="备注"><input type="text" id="srcPrice" placeholder="拿货价" style="flex:0 1 110px"><button class="btn small" id="addSrc">保存货源</button></div></div>';
+    '<div class="linkrow"><input type="url" id="srcUrl" aria-label="货源链接" placeholder="粘贴 1688/供应商链接"><input type="text" id="srcNote" aria-label="货源备注" placeholder="备注"><input type="text" id="srcPrice" aria-label="拿货价" placeholder="拿货价" style="flex:0 1 110px"><button class="btn small" id="addSrc">保存货源</button></div></div>';
 
   /* 执行清单 */
   html += '<div class="sec"><h3>上架执行清单（22 步）</h3>' +
@@ -352,7 +437,7 @@ function renderDetail() {
           '<td><button class="btn small" data-del-round="' + i + '">删</button></td></tr>';
       }).join('') + '</table></div>' : '<p style="color:var(--muted)">还没有测款记录。</p>') +
     '<h4>📋 智能导入后台数据</h4><p style="color:var(--muted)">把千川 / 多多推广 / 直通车后台复制的数据粘贴进来，自动解析并预填下方表单，核对无误再点保存。</p>' +
-    '<textarea id="testPaste" rows="3" placeholder="例：展现量 12,500 点击率 3.2% 加购率 9.1% 支付转化率 3.8% ROI 4.6 花费 860 成交单量 42"></textarea>' +
+    '<textarea id="testPaste" rows="3" aria-label="粘贴后台测款数据" placeholder="例：展现量 12,500 点击率 3.2% 加购率 9.1% 支付转化率 3.8% ROI 4.6 花费 860 成交单量 42"></textarea>' +
     '<div class="linkrow"><button class="btn small primary" id="parseTest">解析并预填</button><span id="parseTestMsg" style="color:var(--muted);font-size:13px"></span></div>' +
     '<h4>录入新一轮</h4><div class="form-grid">' +
     [['date', '日期', 'date'], ['version', '主图/素材版本', 'text'], ['impressions', '展现量', 'number'], ['ctr', '点击率 %', 'number'],
@@ -365,6 +450,7 @@ function renderDetail() {
   $('#drawerBody').innerHTML = html;
   bindDetail(p);
   bindDetailExtras(p);
+  if (keepScroll) drawerEl.scrollTop = keepScroll;
 }
 function execDayText(ex) {
   if (!ex.startDate) return '';
@@ -388,11 +474,16 @@ function profitResultHtml(pr) {
     '</div>';
 }
 function bindDetail(p) {
-  $('#favBtn').onclick = function () { state.favorites[p.id] = !state.favorites[p.id]; saveState(); renderDetail(); };
+  $('#favBtn').onclick = function () {
+    state.favorites[p.id] = !state.favorites[p.id]; saveState(); renderDetail();
+    var fb = $('#favBtn'); if (fb) fb.focus();
+    showToast(state.favorites[p.id] ? '★ 已收藏，进「我的选品池」可横向对比' : '已取消收藏');
+  };
   $('#followSel').onchange = function (e) { state.follow[p.id] = e.target.value; saveState(); };
   $('#toCreative').onclick = function () { closeDetail(); switchTab('creative'); prefillCreative(p); };
   function addLink(kind, urlId, noteId, priceId) {
     var url = $(urlId).value.trim(); if (!url) { alert('先粘贴链接'); return; }
+    if (!safeUrl(url)) { alert('链接格式不对：请粘贴 http:// 或 https:// 开头的完整链接。'); return; }
     var store = kind === 'competitor' ? state.competitorLinks : state.sourcingLinks;
     store[p.id] = store[p.id] || [];
     store[p.id].push({ url: url, note: $(noteId).value.trim(), price: priceId ? $(priceId).value.trim() : '' });
@@ -402,6 +493,7 @@ function bindDetail(p) {
   $('#addSrc').onclick = function () { addLink('sourcing', '#srcUrl', '#srcNote', '#srcPrice'); };
   $all('[data-del-link]').forEach(function (b) {
     b.onclick = function () {
+      if (!confirm('删除这条链接？竞品链接下的价格记录也会一起删除。')) return;
       var parts = b.dataset.delLink.split(':'), store = parts[0] === 'competitor' ? state.competitorLinks : state.sourcingLinks;
       store[p.id].splice(Number(parts[1]), 1); saveState(); renderDetail();
     };
@@ -432,7 +524,8 @@ function bindDetail(p) {
       if (!(pv > 0)) { alert('先填竞品价格'); return; }
       var link = state.competitorLinks[p.id][i];
       link.prices = link.prices || [];
-      link.prices.push({ date: pd, price: pv });
+      var exist = link.prices.filter(function (x) { return x.date === pd; })[0];
+      if (exist) exist.price = pv; else link.prices.push({ date: pd, price: pv });
       saveState(); renderDetail();
     };
   });
@@ -456,11 +549,23 @@ function bindDetail(p) {
       ? '✅ 已解析：' + r.found.join('、') + (r.missing.length ? '；未识别（请手填）：' + r.missing.join('、') : '；全部识别，核对后保存。')
       : '⚠️ 没解析到数据：请确认粘贴内容含「展现/点击率/转化率/ROI/花费」等标签，或手动填写。';
   };
-  $('#saveProfit').onclick = function () { state.profitInputs[p.id] = readProfit(); saveState(); renderDetail(); };
+  $('#saveProfit').onclick = function () {
+    var inp = readProfit();
+    if (!(num(inp.sellingPrice) > 0)) { alert('售价必须大于 0 才能保存测算。'); return; }
+    var rateKeys = ['platformCommissionRate', 'influencerCommissionRate', 'returnRatePct', 'adFeeRatioPct'];
+    for (var i = 0; i < rateKeys.length; i++) {
+      var rv = inp[rateKeys[i]];
+      if (rv !== null && rv !== undefined && (rv < 0 || rv > 100)) { alert('百分比字段应在 0–100 之间，请检查后保存。'); return; }
+    }
+    var neg = ['purchaseCost', 'shippingPackaging', 'freightInsurance', 'returnLossPerOrder'].filter(function (k) { return num(inp[k]) < 0; });
+    if (neg.length) { alert('成本类字段不能为负数，请检查后保存。'); return; }
+    state.profitInputs[p.id] = inp; saveState(); renderDetail(); showToast('✅ 测算输入已保存，智能分与毛利已按新成本更新');
+  };
   $('#resetProfit').onclick = function () { delete state.profitInputs[p.id]; saveState(); renderDetail(); };
   $('#execStart').onchange = function (e) {
     state.execution[p.id] = state.execution[p.id] || { done: {}, startDate: '' };
     state.execution[p.id].startDate = e.target.value; saveState(); renderDetail();
+    if (e.target.value && e.target.value > isoToday()) showToast('⚠️ 开始日期在未来，执行天数暂不计算，请核对日期。');
   };
   $all('[data-step]').forEach(function (c) {
     c.onchange = function () {
@@ -468,17 +573,28 @@ function bindDetail(p) {
       state.execution[p.id].done[c.dataset.step] = c.checked; saveState();
       if (c.checked && c.dataset.step.indexOf('sku') >= 0 && confirm('已勾选上架步骤，把跟进状态改为「已上架」？')) state.follow[p.id] = 'listed';
       saveState(); renderDetail();
+      var again = $('[data-step="' + c.dataset.step + '"]'); if (again) again.focus();
     };
   });
   $('#addRound').onclick = function () {
     var r = {};
     $all('[data-round]').forEach(function (i) { r[i.dataset.round] = i.value; });
-    if (!r.date) r.date = new Date().toISOString().slice(0, 10);
+    var pctKeys = ['ctr', 'addRate', 'convRate', 'returnRate'];
+    for (var i = 0; i < pctKeys.length; i++) {
+      if (r[pctKeys[i]] !== '' && (num(r[pctKeys[i]]) < 0 || num(r[pctKeys[i]]) > 100)) {
+        alert('点击率/加购率/转化率/退货率应在 0–100 之间（填百分数，如 3.2 表示 3.2%）。'); return;
+      }
+    }
+    if (!r.impressions && !r.ctr && !r.convRate && !r.roi) { alert('至少填展现量、点击率、转化率或 ROI 中的一项再保存。'); return; }
+    if (!r.date) r.date = isoToday();
     state.testRounds[p.id] = state.testRounds[p.id] || [];
     state.testRounds[p.id].push(r); saveState(); renderDetail();
   };
   $all('[data-del-round]').forEach(function (b) {
-    b.onclick = function () { state.testRounds[p.id].splice(Number(b.dataset.delRound), 1); saveState(); renderDetail(); };
+    b.onclick = function () {
+      if (!confirm('删除这一轮测款记录？')) return;
+      state.testRounds[p.id].splice(Number(b.dataset.delRound), 1); saveState(); renderDetail();
+    };
   });
 }
 
@@ -607,12 +723,13 @@ function downloadBlob(blob, name) {
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click();
-  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
 function exportExcel() {
   exportList(filteredProducts(), curPlatform ? PF[curPlatform] : '全部平台');
 }
 function exportList(list, pfName) {
+  if (!list || !list.length) { alert('当前筛选结果为空，没有可导出的单品。先放宽筛选条件。'); return; }
   var sheets = exportRows(list);
   var date = new Date().toISOString().slice(0, 10);
   if (window.XLSX) {
@@ -620,15 +737,13 @@ function exportList(list, pfName) {
     Object.keys(sheets).forEach(function (name) {
       var ws = XLSX.utils.aoa_to_sheet(sheets[name]);
       ws['!cols'] = sheets[name][0].map(function (h) { return { wch: Math.min(42, Math.max(12, String(h).length * 2 + 6)) }; });
-      ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+      ws['!sheetViews'] = [{ state: 'frozen', ySplit: 1 }];
       XLSX.utils.book_append_sheet(wb, ws, name);
     });
     XLSX.writeFile(wb, '电商全品工作台_' + pfName + '_' + date + '.xlsx');
   } else {
     /* 离线降级：导出榜单 CSV（UTF-8 BOM，Excel 可直接打开） */
-    var csv = sheets['榜单总览'].map(function (row) {
-      return row.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
-    }).join('\r\n');
+    var csv = sheets['榜单总览'].map(function (row) { return row.map(csvCell).join(','); }).join('\r\n');
     downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), '电商全品工作台_' + pfName + '_' + date + '.csv');
     alert('未加载到 SheetJS（可能离线），已降级导出 CSV。联网后可导出完整 7-sheet Excel。');
   }
@@ -652,7 +767,7 @@ function renderCreative() {
     '<div class="form-grid"><label>从工作台单品带入文案<select id="crProduct"><option value="">手动填写</option>' + opts + '</select></label>' +
     '<label>目标平台<select id="crPlatform">' + Object.keys(PF).map(function (k) { return '<option value="' + k + '">' + PF[k] + '</option>'; }).join('') + '</select></label></div>' +
     '<h4>1 · 上传产品图（JPG/PNG/WebP/GIF/BMP，可多张）</h4>' +
-    '<div class="upload-zone" id="crDrop">点击或拖拽图片到这里上传<input type="file" id="crFiles" accept="image/*" multiple hidden></div>' +
+    '<div class="upload-zone" id="crDrop" tabindex="0" role="button" aria-label="上传产品图">点击或拖拽图片到这里上传<input type="file" id="crFiles" accept="image/*" multiple hidden></div>' +
     '<div class="thumbs" id="crThumbs"></div><p id="crImgInfo" style="color:var(--muted)"></p>' +
     '<div class="linkrow"><label class="btn small">上传爆款参考图（提取配色）<input type="file" id="crRef" accept="image/*" hidden></label>' +
     '<span id="crRefInfo"></span></div>' +
@@ -670,7 +785,7 @@ function renderCreative() {
     '<p id="crWarn" class="warnbox hidden"></p>' +
     '<h4>3 · 选择风格</h4><div class="style-pick" id="crStyles">' +
     Object.keys(STYLES).map(function (k) {
-      return '<div class="style-card' + (k === creative.style ? ' active' : '') + '" data-style="' + k + '" style="background:linear-gradient(135deg,' + STYLES[k].bg[0] + ',' + STYLES[k].bg[1] + ');color:' + STYLES[k].ink + '">' + STYLES[k].name + '</div>';
+      return '<div class="style-card' + (k === creative.style ? ' active' : '') + '" data-style="' + k + '" tabindex="0" role="button" aria-pressed="' + (k === creative.style) + '" aria-label="风格 ' + STYLES[k].name + '" style="background:linear-gradient(135deg,' + STYLES[k].bg[0] + ',' + STYLES[k].bg[1] + ');color:' + STYLES[k].ink + '">' + STYLES[k].name + '</div>';
     }).join('') + '</div>' +
     '<div class="linkrow" style="margin-top:16px"><button class="btn primary" id="crGenerate">🎨 一键生成素材包</button>' +
     '<button class="btn" id="crDownloadAll" disabled>打包下载全部</button></div>' +
@@ -689,29 +804,74 @@ function renderCreative() {
     '<div class="card"><h3>生成记录（只存文字与参数）</h3><div id="crRecords"></div></div>';
   bindCreative();
   renderCreativeRecords();
+  if (creative.images.length) renderThumbs();
+  if (creative.results.length) { renderGallery(); syncDownloadBtn(); }
+}
+function syncDownloadBtn() {
+  var b = $('#crDownloadAll');
+  if (!b) return;
+  b.disabled = !creative.results.length;
+  b.textContent = creative.results.length ? '打包下载全部（' + creative.results.length + ' 张）' : '打包下载全部';
+}
+var previewUrls = [];
+function renderGallery() {
+  var g = $('#crGallery'); if (!g) return;
+  previewUrls.forEach(function (u) { URL.revokeObjectURL(u); });
+  previewUrls = [];
+  g.innerHTML = creative.results.map(function (r, i) {
+    return '<div class="gitem"><img data-preview="' + i + '" alt="' + esc(r.cap) + '">' +
+      '<div class="cap">' + esc(r.cap) + '<br>' + r.canvas.width + '×' + r.canvas.height + '</div>' +
+      '<button class="btn small" data-dl="' + i + '">下载 PNG</button></div>';
+  }).join('');
+  /* 用 Blob URL 预览，避免把 20 张大图转成 base64 塞进 DOM 造成卡顿/内存暴涨 */
+  creative.results.forEach(function (r, i) {
+    r.canvas.toBlob(function (blob) {
+      if (!blob) return;
+      var u = URL.createObjectURL(blob); previewUrls.push(u);
+      var img = g.querySelector('[data-preview="' + i + '"]');
+      if (img) img.src = u;
+    }, 'image/png');
+  });
+  $all('[data-dl]', g).forEach(function (b) {
+    b.onclick = function () {
+      var r = creative.results[Number(b.dataset.dl)];
+      r.canvas.toBlob(function (blob) { if (blob) downloadBlob(blob, r.file); }, 'image/png');
+    };
+  });
 }
 function renderCreativeRecords() {
   var el = $('#crRecords'); if (!el) return;
   el.innerHTML = state.creativeRecords.length ? state.creativeRecords.map(function (r, i) {
-    return '<div class="saved-link"><span>' + esc(r.time) + ' · ' + PF[r.platform] + ' · ' + esc(r.name || '未命名') + ' · ' + STYLES[r.style].name + '</span>' +
+    return '<div class="saved-link"><span>' + esc(r.time) + ' · ' + (PF[r.platform] || '未知平台') + ' · ' + esc(r.name || '未命名') + ' · ' + (STYLES[r.style] ? STYLES[r.style].name : '默认风格') + '</span>' +
       '<span><button class="btn small" data-cr-restore="' + i + '">恢复填写</button> <button class="btn small" data-cr-del="' + i + '">删除</button></span></div>';
   }).join('') : '<p style="color:var(--muted)">暂无记录。</p>';
   $all('[data-cr-restore]').forEach(function (b) {
     b.onclick = function () {
       var r = state.creativeRecords[Number(b.dataset.crRestore)];
-      $('#crPlatform').value = r.platform; $('#crName').value = r.name; $('#crCategory').value = r.category;
-      $('#crPrice').value = r.price; $('#crEventPrice').value = r.eventPrice; $('#crAudience').value = r.audience;
-      $('#crPromo').value = r.promo; $('#crFeatures').value = r.features; $('#crPoints').value = r.points; $('#crSpecs').value = r.specs;
-      creative.style = r.style; renderCreative();
-      $('#crPlatform').value = r.platform; $('#crName').value = r.name; $('#crPoints').value = r.points;
+      if (!r) return;
+      creative.style = STYLES[r.style] ? r.style : 'fresh';
+      renderCreative(); /* 先重渲染再填值，否则填写会被重渲染冲掉 */
+      $('#crPlatform').value = PF[r.platform] ? r.platform : 'pdd';
+      $('#crName').value = r.name || ''; $('#crCategory').value = r.category || '';
+      $('#crPrice').value = r.price || ''; $('#crEventPrice').value = r.eventPrice || '';
+      $('#crAudience').value = r.audience || ''; $('#crPromo').value = r.promo || '';
+      $('#crFeatures').value = r.features || ''; $('#crPoints').value = r.points || '';
+      $('#crSpecs').value = r.specs || '';
+      var cl = $('#crCompLink'); if (cl) cl.value = r.compLink || '';
+      checkExtreme();
       window.scrollTo(0, 0);
+      showToast('已恢复生成记录的填写内容（产品图需重新上传，图片不存本地）');
     };
   });
   $all('[data-cr-del]').forEach(function (b) {
-    b.onclick = function () { state.creativeRecords.splice(Number(b.dataset.crDel), 1); saveState(); renderCreativeRecords(); };
+    b.onclick = function () {
+      if (!confirm('删除这条生成记录？')) return;
+      state.creativeRecords.splice(Number(b.dataset.crDel), 1); saveState(); renderCreativeRecords();
+    };
   });
 }
 function prefillCreative(p) {
+  if (!p || !$('#crPlatform')) return;
   var sel = $('#crProduct'); if (sel) sel.value = p.id;
   $('#crPlatform').value = p.platform;
   $('#crName').value = p.breakdown.searchKeyword || p.name;
@@ -721,10 +881,12 @@ function prefillCreative(p) {
   $('#crPoints').value = [p.breakdown.mainImageExample.split('「')[1] ? p.breakdown.mainImageExample.split('「')[1].split('」')[0] : p.name,
     p.suggestion].join('\n');
   $('#crSpecs').value = p.breakdown.skuText;
+  checkExtreme();
 }
 function bindCreative() {
   var drop = $('#crDrop'), files = $('#crFiles');
   drop.onclick = function () { files.click(); };
+  drop.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); files.click(); } };
   drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('drag'); };
   drop.ondragleave = function () { drop.classList.remove('drag'); };
   drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('drag'); addCreativeFiles(e.dataTransfer.files); };
@@ -740,12 +902,17 @@ function bindCreative() {
   };
   $('#crProduct').onchange = function (e) { if (e.target.value) prefillCreative(byId(Number(e.target.value))); };
   $all('#crStyles .style-card').forEach(function (c) {
-    c.onclick = function () {
+    function pickStyle() {
       creative.style = c.dataset.style;
-      $all('#crStyles .style-card').forEach(function (x) { x.classList.toggle('active', x === c); });
-    };
+      $all('#crStyles .style-card').forEach(function (x) {
+        x.classList.toggle('active', x === c);
+        x.setAttribute('aria-pressed', x === c ? 'true' : 'false');
+      });
+    }
+    c.onclick = pickStyle;
+    c.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickStyle(); } };
   });
-  ['crName', 'crPoints', 'crFeatures', 'crPromo'].forEach(function (id) {
+  ['crName', 'crPoints', 'crFeatures', 'crPromo', 'crSpecs', 'crCategory', 'crAudience'].forEach(function (id) {
     $('#' + id).addEventListener('input', checkExtreme);
   });
   $('#crGenerate').onclick = generateCreative;
@@ -755,7 +922,7 @@ function bindCreative() {
   $('#crDownloadAll').onclick = downloadAllCreative;
 }
 function checkExtreme() {
-  var text = ['crName', 'crPoints', 'crFeatures', 'crPromo'].map(function (id) { return $('#' + id).value; }).join(' ');
+  var text = ['crName', 'crPoints', 'crFeatures', 'crPromo', 'crSpecs', 'crCategory', 'crAudience'].map(function (id) { var el = $('#' + id); return el ? el.value : ''; }).join(' ');
   var hit = EXTREME.filter(function (w) { return text.indexOf(w) >= 0; });
   var el = $('#crWarn');
   if (hit.length) { el.classList.remove('hidden'); el.textContent = '⚠ 合规提醒：文案含疑似极限词「' + hit.join('、') + '」，广告法禁用绝对化用语，建议改掉再上架。'; }
@@ -764,12 +931,14 @@ function checkExtreme() {
 function loadImageFile(file, cb) {
   var url = URL.createObjectURL(file), img = new Image();
   img.onload = function () { cb(img, url); };
-  img.onerror = function () { alert('图片无法解码：' + file.name + '（请用 JPG/PNG/WebP 等常见格式）'); };
+  img.onerror = function () { URL.revokeObjectURL(url); alert('图片无法解码：' + file.name + '（请用 JPG/PNG/WebP 等常见格式）'); };
   img.src = url;
 }
 function addCreativeFiles(fileList) {
   Array.prototype.slice.call(fileList).forEach(function (f) {
     if (!/^image\//.test(f.type)) { alert('跳过非图片文件：' + f.name); return; }
+    if (f.size > 15 * 1024 * 1024) { alert('跳过过大的图片（>15MB，易卡顿）：' + f.name + '，请压缩后再上传。'); return; }
+    if (creative.images.length >= 12) { alert('产品图最多保留 12 张，请先删除不用的。'); return; }
     loadImageFile(f, function (img, url) {
       creative.images.push({ img: img, url: url, name: f.name });
       renderThumbs();
@@ -778,15 +947,18 @@ function addCreativeFiles(fileList) {
 }
 function renderThumbs() {
   $('#crThumbs').innerHTML = creative.images.map(function (im, i) {
-    return '<div class="thumb' + (i === creative.mainIdx ? ' main' : '') + '"><img src="' + im.url + '" alt="">' +
-      '<button data-thumb-del="' + i + '">✕</button><div class="tag">' + (i === creative.mainIdx ? '主产品图' : '点击设为主图') + '<br>' + im.img.naturalWidth + '×' + im.img.naturalHeight + '</div></div>';
+    return '<div class="thumb' + (i === creative.mainIdx ? ' main' : '') + '"><img src="' + im.url + '" alt="产品图 ' + (i + 1) + '" tabindex="0" role="button" aria-label="设为产品主图">' +
+      '<button data-thumb-del="' + i + '" aria-label="删除这张产品图">✕</button><div class="tag">' + (i === creative.mainIdx ? '主产品图' : '点击设为主图') + '<br>' + im.img.naturalWidth + '×' + im.img.naturalHeight + '</div></div>';
   }).join('');
   $all('.thumb').forEach(function (t, i) {
-    t.querySelector('img').onclick = function () { creative.mainIdx = i; renderThumbs(); };
+    var im = t.querySelector('img');
+    im.onclick = function () { creative.mainIdx = i; renderThumbs(); };
+    im.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); creative.mainIdx = i; renderThumbs(); } };
   });
   $all('[data-thumb-del]').forEach(function (b) {
     b.onclick = function () {
-      creative.images.splice(Number(b.dataset.thumbDel), 1);
+      var gone = creative.images.splice(Number(b.dataset.thumbDel), 1)[0];
+      if (gone) URL.revokeObjectURL(gone.url);
       if (creative.mainIdx >= creative.images.length) creative.mainIdx = 0;
       renderThumbs();
     };
@@ -910,7 +1082,13 @@ function drawDetailCrop(w, h, style, img, label, fx, fy) {
 }
 function generateCreative() {
   if (!creative.images.length) { alert('先上传至少一张产品图'); return; }
-  var inp = creativeInputs(), style = STYLES[inp.style];
+  var inp = creativeInputs(), style = STYLES[inp.style] || STYLES.fresh;
+  var compLink = ($('#crCompLink') || {}).value ? $('#crCompLink').value.trim() : '';
+  if (compLink && !safeUrl(compLink)) { alert('竞品参考链接格式不对：请填 http:// 或 https:// 开头的完整链接，或清空该栏。'); return; }
+  if (num(inp.eventPrice) > 0 && num(inp.price) > 0 && num(inp.eventPrice) > num(inp.price)) {
+    if (!confirm('活动价高于售价，价格角标会显得不划算。确定继续生成？')) return;
+  }
+  if (!inp.name && !inp.pointList.length) showToast('提示：产品名和卖点都是空的，生成图只有图片没有文案，建议先填写。');
   var size = PF_SIZE[inp.platform], W = size[0], H = size[1], mainCount = size[2];
   var mainImg = creative.images[creative.mainIdx].img;
   var altImg = creative.images[(creative.mainIdx + 1) % creative.images.length].img;
@@ -951,22 +1129,12 @@ function generateCreative() {
   add(drawMainImage(1080, 1920, style, mainImg, inp, 'sell'), '主图视频封面 9:16（抖音）', '视频封面-1080x1920.png');
 
   creative.results = results;
-  $('#crGallery').innerHTML = results.map(function (r, i) {
-    return '<div class="gitem"><img src="' + r.canvas.toDataURL('image/png') + '" alt="' + esc(r.cap) + '">' +
-      '<div class="cap">' + esc(r.cap) + '<br>' + r.canvas.width + '×' + r.canvas.height + '</div>' +
-      '<button class="btn small" data-dl="' + i + '">下载 PNG</button></div>';
-  }).join('');
-  $all('[data-dl]').forEach(function (b) {
-    b.onclick = function () {
-      var r = creative.results[Number(b.dataset.dl)];
-      r.canvas.toBlob(function (blob) { downloadBlob(blob, r.file); }, 'image/png');
-    };
-  });
-  $('#crDownloadAll').disabled = false;
+  renderGallery();
+  syncDownloadBtn();
   state.creativeRecords.unshift({
     time: new Date().toLocaleString('zh-CN'), platform: inp.platform, name: inp.name, category: inp.category,
     price: inp.price, eventPrice: inp.eventPrice, audience: inp.audience, promo: inp.promo,
-    features: inp.features, points: inp.points, specs: inp.specs, style: inp.style
+    features: inp.features, points: inp.points, specs: inp.specs, style: inp.style, compLink: compLink
   });
   state.creativeRecords = state.creativeRecords.slice(0, 20);
   saveState(); renderCreativeRecords();
@@ -978,7 +1146,7 @@ function downloadAllCreative() {
     var zip = new JSZip(), done = 0;
     creative.results.forEach(function (r) {
       r.canvas.toBlob(function (blob) {
-        zip.file(r.file, blob);
+        if (blob) zip.file(r.file, blob);
         if (++done === creative.results.length) zip.generateAsync({ type: 'blob' }).then(function (b) { downloadBlob(b, '电商素材包.zip'); });
       }, 'image/png');
     });
@@ -1009,15 +1177,19 @@ function smartScore(p) {
   var text = p.name + p.category;
   var season = 6, seasonNote = '常规品类，无明显季节窗口';
   if (/圣诞|平安果/.test(text)) {
-    if (md <= 1218) { season = 9; seasonNote = '圣诞窗口内，12月18日前完成发货承诺'; }
-    else if (md <= 1225) { season = 4; seasonNote = '圣诞临近，只卖现货，文案转新年'; }
-    else { season = 1; seasonNote = '圣诞已过，季节窗口关闭'; }
+    if (md >= 901 && md <= 1218) { season = 9; seasonNote = '圣诞窗口内，12月18日前完成发货承诺'; }
+    else if (md > 1218 && md <= 1225) { season = 4; seasonNote = '圣诞临近，只卖现货，文案转新年'; }
+    else if (md > 1225) { season = 1; seasonNote = '圣诞已过，季节窗口关闭，转新年/年货文案'; }
+    else { season = 3; seasonNote = '圣诞窗口未到（9月后蓄水），现在备货为时尚早'; }
   } else if (/年货|坚果|礼盒|特产/.test(text)) {
-    season = md >= 1201 || md <= 131 ? 9 : 6; seasonNote = '年货节蓄水/放量窗口';
+    if (md >= 1201 || md <= 131) { season = 9; seasonNote = '年货节蓄水/放量窗口'; }
+    else if (md >= 1001) { season = 7; seasonNote = '年货节临近，可提前谈货源蓄水'; }
+    else { season = 5; seasonNote = '非年货窗口，礼盒装靠日常送礼需求'; }
   } else if (/羽绒|保暖|取暖|暖|雪地|冲锋|抓绒|防寒/.test(text)) {
-    season = (md >= 1101 || md <= 228) ? 9 : 4; seasonNote = '冬季保暖刚需窗口';
+    season = (md >= 1101 || md <= 228) ? 9 : 4; seasonNote = season === 9 ? '冬季保暖刚需窗口' : '非冬季，保暖品需求低谷，清仓为主';
   } else if (/国补|手机|家电|电视|冰箱|空调|洗衣/.test(text)) {
-    season = md <= 1231 ? 9 : 5; seasonNote = '国补12月31日截止，额度先到先得';
+    if (md >= 1001) { season = 9; seasonNote = '国补12月31日截止，额度先到先得'; }
+    else { season = 6; seasonNote = '国补政策以当年公告为准，核资格再定价'; }
   }
   var sourcing = 9, sourcingNote = '1688可找同款，注意比价验厂';
   if (/迪卡侬|波司登|鸭鸭|坦博尔|德施曼|旗舰|品牌|iPhone|华为|小米|大疆/.test(text)) { sourcing = 4; sourcingNote = '品牌品：须走授权/经销渠道，货源难度高'; }
@@ -1030,7 +1202,7 @@ function smartScore(p) {
   ];
   var total = Math.round(clamp(dims.reduce(function (a, d) { return a + d.v; }, 0), 0, 100));
   var reasons = [], risks = [];
-  if (heat >= 18) reasons.push(HEAT[p.heatLevel] + '：' + p.heatSignal.slice(0, 42) + '…');
+  if (heat >= 18) reasons.push(HEAT[p.heatLevel] + '：' + String(p.heatSignal || '').slice(0, 42) + '…');
   if (pr.marginPct >= 35) reasons.push('贡献毛利率 ' + pr.marginPct.toFixed(1) + '% 健康，保本ROI ' + (pr.breakevenRoi ? pr.breakevenRoi.toFixed(2) : '—'));
   if (retMid <= 15) reasons.push('退货率估算仅 ' + p.returnText + '，损耗低');
   if (season >= 9) reasons.push(seasonNote);
@@ -1043,7 +1215,7 @@ function smartScore(p) {
     (judgeTest(p).verdict === 'scale' ? '测款已达标，按每日+20%~30%放量' : '询价3家→打样→按执行清单上架测款'));
   return { total: total, dims: dims, reasons: reasons, risks: risks, next: next, seasonNote: seasonNote, sourcingNote: sourcingNote };
 }
-function estFirstOrder(p) { return Math.round(num(profitInputs(p).purchaseCost) * 50); }
+function estFirstOrder(p) { return Math.round(Math.max(0, num(profitInputs(p).purchaseCost)) * 50); }
 
 /* ---------- 智能推荐 ---------- */
 var smartFilter = { platform: '', budget: 0 };
@@ -1064,10 +1236,10 @@ function renderSmart() {
     '</select><button class="btn primary" id="shareWeekBtn">🖼 生成本周分享图</button>' +
     '<button class="btn" id="reportTopBtn2">📄 导出 TOP10 报告</button></div>' +
     '<p style="color:var(--muted);font-size:13px;margin:8px 0 0">分享图含本周 TOP10 与活动节点（1080×1350），可发微信/朋友圈。</p></div>' +
-    '<div class="rec-grid">' + list.map(function (it, i) {
+    (list.length ? '<div class="rec-grid">' + list.map(function (it, i) {
       var p = it.p, s = it.s, pr = productProfit(p);
       var color = s.total >= 75 ? '#16a34a' : (s.total >= 60 ? '#d97706' : '#dc2626');
-      return '<article class="rec-card" data-rec="' + p.id + '"><div class="rec-top"><div>' +
+      return '<article class="rec-card" data-rec="' + p.id + '" tabindex="0" role="button" aria-label="查看推荐单品：' + esc(p.name) + '"><div class="rec-top"><div>' +
         '<div style="color:var(--muted);font-size:12px">推荐 #' + (i + 1) + ' · ' + PF[p.platform] + ' TOP' + p.rank + '</div>' +
         '<h3 style="margin:4px 0">' + esc(p.name) + '</h3>' +
         '<div class="badges"><span class="badge">¥' + esc(p.priceText) + '</span><span class="badge ' + pr.health + '">毛利 ' + pr.marginPct.toFixed(1) + '%</span>' +
@@ -1078,13 +1250,16 @@ function renderSmart() {
         (s.reasons.length ? '<p style="margin:9px 0 4px"><b>推荐理由：</b>' + esc(s.reasons.join('；')) + '</p>' : '') +
         (s.risks.length ? '<p style="margin:4px 0;color:#991b1b"><b>主要风险：</b>' + esc(s.risks.join('；')) + '</p>' : '') +
         '<p style="margin:4px 0"><b>下一步：</b>' + esc(s.next) + '</p></article>';
-    }).join('') + '</div>' +
+    }).join('') + '</div>' : '<div class="card"><b>这个筛选下没有推荐。</b><p style="color:var(--muted)">预算太低或平台无匹配品，放宽预算或切换全部平台再看。</p></div>') +
     '<p class="caliber">智能分是基于公开信号与估算口径的决策参考，不是销量预测；填入真实拿货价后分数更准。</p>';
   $('#smPlatform').onchange = function (e) { smartFilter.platform = e.target.value; renderSmart(); };
   var sw = $('#shareWeekBtn'); if (sw) sw.onclick = generateShareImage;
   var rp = $('#reportTopBtn2'); if (rp) rp.onclick = function () { openReport('top10'); };
   $('#smBudget').onchange = function (e) { smartFilter.budget = Number(e.target.value); renderSmart(); };
-  $all('[data-rec]').forEach(function (c) { c.onclick = function () { openDetail(Number(c.dataset.rec)); }; });
+  $all('[data-rec]').forEach(function (c) {
+    c.onclick = function () { openDetail(Number(c.dataset.rec)); };
+    c.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } };
+  });
 }
 
 /* ---------- 智能助手（规则引擎，引用工作台真实数据） ---------- */
@@ -1103,7 +1278,8 @@ function assistantAnswer(q) {
   if (extra) return extra;
   var text = q.trim();
   var pfKey = /拼多多/.test(text) ? 'pdd' : (/京东/.test(text) ? 'jd' : (/抖音/.test(text) ? 'dy' : (/淘宝|天猫/.test(text) ? 'tb' : '')));
-  var budgetM = text.match(/预算\s*([0-9]+(?:\.[0-9]+)?)\s*(万|千|k|K)?/);
+  var budgetM = text.match(/预算\s*([0-9]+(?:\.[0-9]+)?)\s*(万|千|k|K)?/) ||
+    text.match(/([0-9]+(?:\.[0-9]+)?)\s*(万|千|k|K)?\s*(?:元)?预算/);
   var budget = budgetM ? parseFloat(budgetM[1]) * (budgetM[2] === '万' ? 10000 : (budgetM[2] ? 1000 : 1)) : 0;
   /* 单品能不能投：按品名/搜索词匹配 */
   var hit = D.products.filter(function (p) {
@@ -1170,7 +1346,7 @@ function renderAssistant() {
       return '<button class="chip" data-preset="' + q + '">' + q + '</button>';
     }).join('') + '</div>' +
     '<div class="chat-box" id="chatBox"></div>' +
-    '<div class="ask-row"><input id="askInput" type="text" placeholder="输入问题，如：预算1万做拼多多选什么 / 羽绒服能不能投">' +
+    '<div class="ask-row"><input id="askInput" type="text" aria-label="向智能助手提问" placeholder="输入问题，如：预算1万做拼多多选什么 / 羽绒服能不能投">' +
     '<button class="btn primary" id="askBtn">发送</button></div></div>';
   drawChat();
   $all('[data-preset]').forEach(function (b) { b.onclick = function () { askAssistant(b.dataset.preset); }; });
@@ -1187,6 +1363,7 @@ function drawChat() {
 }
 function askAssistant(q) {
   chatLog.push({ role: 'user', text: q, cards: [] });
+  if (chatLog.length > 60) chatLog = chatLog.slice(-60);
   var a = assistantAnswer(q);
   chatLog.push({ role: 'bot', text: a.text, cards: a.cards });
   drawChat();
@@ -1206,10 +1383,17 @@ function alertEvents() {
   ];
   var today = new Date(); today.setHours(0, 0, 0, 0);
   return defs.map(function (e) {
-    var dt = new Date(e.nextYear ? y + 1 : y, e.m - 1, e.d);
+    var dt = new Date(y, e.m - 1, e.d);
     var days = Math.round((dt - today) / 86400000);
+    if (days < -45) { /* 已过很久的节点滚动到下一年，避免年初还显示去年12月节点 */
+      dt = new Date(y + 1, e.m - 1, e.d);
+      days = Math.round((dt - today) / 86400000);
+    }
     return { title: e.title, detail: e.detail, days: days, dateText: (e.m) + '月' + e.d + '日' };
-  }).sort(function (a, b) { return a.days - b.days; });
+  }).sort(function (a, b) {
+    var ka = a.days < 0 ? 10000 - a.days : a.days, kb = b.days < 0 ? 10000 - b.days : b.days;
+    return ka - kb;
+  });
 }
 function collectAlerts() {
   var items = [];
@@ -1230,8 +1414,8 @@ function collectAlerts() {
     }
   });
   var upd = D.updatedAt ? new Date(D.updatedAt) : null;
-  if (upd) {
-    var weeks = Math.floor((Date.now() - upd.getTime()) / (7 * 86400000));
+  if (upd && isFinite(upd.getTime())) {
+    var weeks = Math.max(0, Math.floor((Date.now() - upd.getTime()) / (7 * 86400000)));
     items.push({ level: weeks >= 1 ? 'soon' : 'ok', ico: '🗂',
       title: '数据新鲜度：' + D.weekLabel,
       detail: weeks >= 1 ? '数据已是 ' + weeks + ' 周前的快照，联系 Muse 更新本周数据文件后重新部署。' : '数据为本周快照，可放心参考。', days: null });
@@ -1362,10 +1546,13 @@ function doCutout() {
     '<p style="color:var(--muted);font-size:13px">抠不干净就调高容差；产品边缘被吃掉就调低。复杂背景建议先拍白底图再抠。</p>';
   $('#dlCut').onclick = function () { cut.toBlob(function (b) { downloadBlob(b, '产品透明底.png'); }, 'image/png'); };
   $('#dlComp').onclick = function () { comp.toBlob(function (b) { downloadBlob(b, '产品换背景.png'); }, 'image/png'); };
-  /* 换背景图加入素材包结果，可打包下载 */
+  /* 换背景图加入素材包结果（同名替换，避免重复点击堆积），可打包下载 */
+  creative.results = creative.results.filter(function (r) { return r.file !== '抠图换背景.png' && r.file !== '产品透明底.png'; });
   creative.results.push({ canvas: comp, cap: '抠图换背景图', file: '抠图换背景.png' });
   creative.results.push({ canvas: cut, cap: '透明底产品图', file: '产品透明底.png' });
-  if ($('#crDownloadAll')) $('#crDownloadAll').disabled = false;
+  renderGallery();
+  syncDownloadBtn();
+  showToast('抠图结果已加入素材包（共 ' + creative.results.length + ' 张），可打包下载');
 }
 
 
@@ -1457,6 +1644,8 @@ function renderPool() {
   $all('[data-pool-remove]').forEach(function (b) {
     b.onclick = function () {
       var id = Number(b.dataset.poolRemove);
+      var prod = byId(id);
+      if (!confirm('把「' + (prod ? prod.name : '该单品') + '」移出选品池？收藏与跟进状态会清除，利润/测款记录保留。')) return;
       state.favorites[id] = false; state.follow[id] = 'none'; saveState(); renderPool();
     };
   });
@@ -1487,6 +1676,7 @@ function pricingHtml(p) {
 function renderPricing(p) {
   var cost = num($('#priceCost').value), target = num($('#priceMargin').value);
   var out = $('#pricingOut'); if (!out) return;
+  if (cost < 0 || target <= 0 || target >= 90) { out.innerHTML = '<div class="warnbox">进货成本不能为负，目标毛利率请填 1–89 之间的百分数（如 30 表示 30%）。</div>'; return; }
   var raw = solvePrice(p, cost, target);
   if (!raw || raw <= 0) { out.innerHTML = '<div class="warnbox">目标毛利率过高：扣完佣金与退货损耗后达不到这个毛利率。降低目标，或先压成本/谈低佣金。</div>'; return; }
   var suggest = priceEnding(raw), event = priceEnding(suggest * 0.88);
@@ -1599,7 +1789,7 @@ function crossHtml(p) {
     '<div class="table-wrap"><table><tr><th>平台</th><th>单品</th><th>价格带</th><th>退货率估算</th><th>毛利率</th><th>智能分</th></tr>' +
     all.map(function (x) {
       var pr = productProfit(x);
-      return '<tr' + (x.id === p.id ? ' style="background:#f5f3ff"' : '') + '><td>' + PF[x.platform] + (x.id === p.id ? '（当前）' : '') + '</td>' +
+      return '<tr' + (x.id === p.id ? ' class="current-row"' : '') + '><td>' + PF[x.platform] + (x.id === p.id ? '（当前）' : '') + '</td>' +
         '<td>' + (x.id === p.id ? '<b>' + esc(x.name) + '</b>' : '<a href="#" data-cross-open="' + x.id + '">' + esc(x.name) + '</a>') + '</td>' +
         '<td>¥' + esc(x.priceText) + '</td><td>' + esc(x.returnText) + '</td><td>' + pr.marginPct.toFixed(1) + '%</td><td><b>' + smartScore(x).total + '</b></td></tr>';
     }).join('') + '</table></div>' +
@@ -1713,7 +1903,8 @@ function parseTestText(text) {
     var v = parseFloat(m[1]);
     if (!isFinite(v)) return null;
     if (/万/.test(m[0])) v = v * 10000;
-    fields[key] = isPct ? Math.round(v * 100) / 100 : Math.round(v * 100) / 100;
+    if (isPct && v > 0 && v < 1 && m[0].indexOf('%') < 0) v = v * 100; /* 后台导出小数形式 0.032 转 3.2% */
+    fields[key] = Math.round(v * 100) / 100;
     found.push(label);
     return v;
   }
@@ -1725,11 +1916,14 @@ function parseTestText(text) {
   if (ctr === null && imp && clicks) { fields.ctr = Math.round(clicks / imp * 10000) / 100; found.push('点击率（点击÷展现）'); }
   grab(/(?:加购率)\s*[:：]?\s*([\d.]+)\s*%?/, 'addRate', '加购率', true);
   grab(/(?:支付转化率|转化率|CVR)\s*[:：]?\s*([\d.]+)\s*%?/i, 'convRate', '转化率', true);
-  var spend = grab(/(?:广告花费|花费|消耗|广告费|投入)\s*[:：]?\s*¥?\s*([\d.]+)/, 'adSpend', '广告花费');
+  var spend = grab(/(?:广告花费|花费|消耗|广告费|投入)\s*[:：]?\s*¥?\s*([\d.]+)\s*万?/, 'adSpend', '广告花费');
   var roi = grab(/(?:支付ROI|结算ROI|ROI|投产比|ROAS)\s*[:：]?\s*([\d.]+)/i, 'roi', 'ROI');
-  var gmvM = t.match(/(?:成交金额|支付金额|成交额|GMV)\s*[:：]?\s*¥?\s*([\d.]+)/i);
-  if (roi === null && gmvM && spend) { fields.roi = Math.round(parseFloat(gmvM[1]) / spend * 100) / 100; found.push('ROI（成交额÷花费）'); }
-  grab(/(?:成交单量|支付单量|成交订单|订单量|单量|成交)\s*[:：]?\s*([\d.]+)\s*单?/, 'orders', '成交单量');
+  var gmvM = t.match(/(?:成交金额|支付金额|成交额|GMV)\s*[:：]?\s*¥?\s*([\d.]+)\s*(万)?/i);
+  if (roi === null && gmvM && spend) {
+    var gmv = parseFloat(gmvM[1]) * (gmvM[2] ? 10000 : 1);
+    fields.roi = Math.round(gmv / spend * 100) / 100; found.push('ROI（成交额÷花费）');
+  }
+  grab(/(?:成交单量|支付单量|成交订单量|订单量|单量)\s*[:：]?\s*([\d.]+)\s*单?/, 'orders', '成交单量');
   grab(/(?:退货率|退款率)\s*[:：]?\s*([\d.]+)\s*%?/, 'returnRate', '退货率', true);
   var labels = { impressions: '展现量', ctr: '点击率', addRate: '加购率', convRate: '转化率', roi: 'ROI', adSpend: '广告花费', orders: '成交单量' };
   var missing = Object.keys(labels).filter(function (k) { return fields[k] === undefined; }).map(function (k) { return labels[k]; });
@@ -1803,8 +1997,10 @@ function stockPromoHtml(p) {
 }
 function renderStock(p) {
   var out = $('#stockOut'); if (!out) return;
-  var daily = num($('#stockDaily').value), cycle = num($('#stockCycle').value),
-      lead = num($('#stockLead').value), safety = num($('#stockSafety').value), cost = num($('#stockCost').value);
+  var daily = Math.max(0, num($('#stockDaily').value)), cycle = Math.max(0, num($('#stockCycle').value)),
+      lead = Math.max(0, num($('#stockLead').value)), safety = Math.max(0, num($('#stockSafety').value)),
+      cost = Math.max(0, num($('#stockCost').value));
+  if (!(daily > 0)) { out.innerHTML = '<p style="color:var(--muted)">填入预计日均单量（大于 0）后自动计算备货量。</p>'; return; }
   state.stockCalc = state.stockCalc || {};
   state.stockCalc[p.id] = { daily: daily, cycle: cycle, lead: lead, safety: safety, cost: cost };
   saveState();
@@ -1826,11 +2022,12 @@ function renderStock(p) {
 function renderPromo(p) {
   var out = $('#promoOut'); if (!out) return;
   var price = num($('#promoPrice').value), th = num($('#promoThreshold').value),
-      disc = num($('#promoDiscount').value), coupon = num($('#promoCoupon').value);
+      disc = Math.max(0, num($('#promoDiscount').value)), coupon = Math.max(0, num($('#promoCoupon').value));
   state.promoCalc = state.promoCalc || {};
   state.promoCalc[p.id] = { price: price, threshold: th, discount: disc, coupon: coupon };
   saveState();
-  if (!(price > 0 && th > 0)) { out.innerHTML = '<p style="color:var(--muted)">填入商品价与满减门槛后自动计算。</p>'; return; }
+  if (!(price > 0 && th > 0)) { out.innerHTML = '<p style="color:var(--muted)">填入商品价与满减门槛（均大于 0）后自动计算。</p>'; return; }
+  if (disc >= th) { out.innerHTML = '<div class="warnbox">满减金额不能大于等于门槛，请核对活动规则后再算。</div>'; return; }
   var tiers = Math.floor(price / th);
   var gap = tiers >= 1 && price % th === 0 ? 0 : th - (price % th);
   var aloneOff = tiers * disc + coupon;
@@ -1868,7 +2065,10 @@ function generateShareImage() {
     x.fillStyle = i < 3 ? 'rgba(230,59,46,.92)' : 'rgba(255,255,255,.10)';
     roundRect(x, 64, y, 952, 78, 18); x.fill();
     x.fillStyle = '#fff'; x.font = '800 36px "PingFang SC","Microsoft YaHei",sans-serif';
-    x.fillText((i + 1) + '. ' + p.name.slice(0, 16), 92, y + 50);
+    var label = (i + 1) + '. ' + p.name;
+    while (label.length > 4 && x.measureText(label).width > 560) label = label.slice(0, -1);
+    if (label.length < ((i + 1) + '. ' + p.name).length) label += '…';
+    x.fillText(label, 92, y + 50);
     x.textAlign = 'right'; x.font = '700 32px "PingFang SC","Microsoft YaHei",sans-serif';
     x.fillText(PF[p.platform] + ' · ' + it.s.total + '分 · 毛利' + pr.marginPct.toFixed(0) + '%', 988, y + 50);
     x.textAlign = 'left';
@@ -1902,6 +2102,7 @@ function showGuide(step) {
     '<div class="guide-dots">' + GUIDE_STEPS.map(function (_, i) { return '<i class="' + (i === guideStep ? 'on' : '') + '"></i>'; }).join('') + '</div>';
   $('#guideNext').textContent = guideStep >= GUIDE_STEPS.length - 1 ? '开始使用' : '下一步';
   ov.classList.remove('hidden');
+  var gn = $('#guideNext'); if (gn) gn.focus();
 }
 function hideGuide() {
   $('#guideOverlay').classList.add('hidden');
@@ -1918,7 +2119,11 @@ function isoToday() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-function csvCell(c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }
+function csvCell(c) {
+  var t = String(c == null ? '' : c);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; /* 防 CSV 公式注入 */
+  return '"' + t.replace(/"/g, '""') + '"';
+}
 function downloadCsv(rows, name) {
   var csv = rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
   downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), name);
@@ -1929,7 +2134,7 @@ var STATE_KEYS = ['favorites', 'follow', 'profitInputs', 'execution', 'testRound
   'sourcingLinks', 'checklistDone', 'creativeRecords', 'todoDone', 'theme', 'stockCalc', 'promoCalc',
   'guideSeen', 'ledger', 'contacts', 'schedule'];
 function exportBackup() {
-  var payload = { app: 'ecom-workbench', version: 1, exportedAt: new Date().toISOString(), state: state };
+  var payload = { app: 'ecom-workbench', version: 1, exportedAt: new Date().toISOString(), state: sanitizeState(state) };
   downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
     '电商工作台备份_' + isoToday() + '.json');
 }
@@ -1942,7 +2147,10 @@ function validateBackup(obj) {
   var arrayKeys = ['creativeRecords', 'ledger', 'contacts', 'schedule'];
   for (var i = 0; i < arrayKeys.length; i++) {
     if (arrayKeys[i] in s && !Array.isArray(s[arrayKeys[i]])) return '字段 ' + arrayKeys[i] + ' 格式不对（应为数组）';
+    if (Array.isArray(s[arrayKeys[i]]) && s[arrayKeys[i]].some(function (x) { return !isPlainObj(x); }))
+      return '字段 ' + arrayKeys[i] + ' 里有损坏的记录';
   }
+  if ('theme' in s && s.theme !== 'dark' && s.theme !== 'light' && s.theme !== '') return '字段 theme 格式不对';
   var objKeys = ['favorites', 'follow', 'profitInputs', 'execution', 'testRounds', 'competitorLinks', 'sourcingLinks', 'checklistDone', 'todoDone'];
   for (var j = 0; j < objKeys.length; j++) {
     if (objKeys[j] in s && (typeof s[objKeys[j]] !== 'object' || s[objKeys[j]] === null || Array.isArray(s[objKeys[j]])))
@@ -1968,16 +2176,21 @@ function importBackupFile(file) {
     if (!confirm('确认用备份覆盖当前全部本地数据？\n备份内容：' + backupSummary(s) +
       (obj.exportedAt ? '\n导出时间：' + obj.exportedAt.slice(0, 10) : '') +
       '\n当前数据：' + backupSummary(state) + '\n覆盖后无法撤销，建议先导出一份当前备份。')) return;
-    var fresh = defaultState();
-    STATE_KEYS.forEach(function (k) { if (k in s) fresh[k] = s[k]; });
-    state = fresh;
+    state = sanitizeState(s);
     saveState();
     applyTheme(state.theme || 'light');
-    renderBoard(); updateAlertBadge(); renderSettings();
+    ledgerEditId = null; contactEditId = null; batchSel = {}; updateBatchBar();
+    refreshAllViews();
     alert('✅ 恢复成功：' + backupSummary(state));
   };
   reader.onerror = function () { alert('导入失败：读不到文件，现有数据未被覆盖。'); };
   reader.readAsText(file);
+}
+function refreshAllViews() {
+  renderBoard(); renderSmart(); renderPool(); renderTodo(); renderAlerts();
+  renderCompare(); renderChecklist(); renderLedger(); renderContacts();
+  renderSchedule(); renderSettings(); updateAlertBadge();
+  if ($('#tab-creative').innerHTML) renderCreativeRecords();
 }
 function renderSettings() {
   $('#tab-settings').innerHTML =
@@ -2115,6 +2328,9 @@ function renderLedger() {
       ad: num($('#lgAd').value), returns: num($('#lgReturns').value)
     };
     if (!rec.sales && !rec.orders) { alert('至少填单量或销售额再保存。'); return; }
+    if (rec.orders < 0 || rec.sales < 0 || rec.cost < 0 || rec.ad < 0 || rec.returns < 0) { alert('台账数字不能为负数，请检查后保存。'); return; }
+    if (rec.orders > 0 && rec.returns > rec.orders) { alert('退货单量不能大于单量，请核对后再保存。'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rec.date)) { alert('日期格式不对，请重新选择日期。'); return; }
     state.ledger = state.ledger || [];
     if (edit) state.ledger = state.ledger.map(function (r) { return r.id === rec.id ? rec : r; });
     else state.ledger.push(rec);
@@ -2250,6 +2466,7 @@ function renderSchedule() {
   $('#scAdd').onclick = function () {
     var title = $('#scTitle').value.trim(), product = $('#scProduct').value.trim();
     if (!title && !product) { alert('至少填标题或关联单品。'); return; }
+    if (!$('#scDate').value) { alert('请选择排期日期。'); return; }
     state.schedule = state.schedule || [];
     state.schedule.push({ id: uid(), date: $('#scDate').value || today, type: $('#scType').value, product: product, title: title, status: $('#scStatus').value });
     saveState(); renderSchedule();
@@ -2281,6 +2498,9 @@ function updateBatchBar() {
   var n = batchSelectedList().length;
   var el = $('#batchCount'); if (el) el.textContent = '已选 ' + n + ' 个';
   var btn = $('#batchToggle'); if (btn) btn.textContent = batchMode ? '✕ 退出多选' : '☑ 批量操作';
+  ['batchFav', 'batchFollowApply', 'batchExport'].forEach(function (id) {
+    var b = $('#' + id); if (b) b.disabled = !n;
+  });
 }
 function initBatch() {
   var toggle = $('#batchToggle'); if (!toggle) return;
@@ -2316,7 +2536,7 @@ function initBatch() {
 function assistantExtra(q) {
   var text = q.trim();
   /* 台账利润查询 */
-  if (/台账|赚了|赚多少|净利润|净赚|销售额|营业额|利润多少/.test(text) && !/毛利最高|利润最高/.test(text)) {
+  if (/台账|赚了|赚多少|净利润|净赚|销售额|营业额|利润多少/.test(text) && !/毛利最高|利润最高|这个品|该品|单品/.test(text)) {
     var items = ledgerItems();
     if (!items.length) return { text: '台账还是空的，没法算赚了多少。去「📒 台账」页把每天的单量、销售额、成本、广告费记进来，再问我「这个月赚了多少」。', cards: [] };
     var now = new Date();
@@ -2381,12 +2601,18 @@ function assistantExtra(q) {
 
 /* ---------- 页签与初始化 ---------- */
 function switchTab(name) {
-  $all('#tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
+  $all('#tabs button').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.tab === name);
+    b.setAttribute('aria-selected', b.dataset.tab === name ? 'true' : 'false');
+  });
   $all('.tabpage').forEach(function (s) { s.classList.toggle('active', s.id === 'tab-' + name); });
   if (name === 'smart') renderSmart();
   if (name === 'pool') renderPool();
   if (name === 'todo') renderTodo();
-  $all('#bottomNav button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
+  $all('#bottomNav button').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   if (name === 'assistant') renderAssistant();
   if (name === 'alerts') renderAlerts();
   if (name === 'compare') renderCompare();
@@ -2413,6 +2639,10 @@ document.addEventListener('DOMContentLoaded', function () {
   if (!state.guideSeen) showGuide(0);
   $('#drawerClose').onclick = closeDetail;
   $('#drawerMask').onclick = closeDetail;
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!$('#guideOverlay').classList.contains('hidden')) hideGuide();
+    else closeDetail();
+  });
 });
 })();

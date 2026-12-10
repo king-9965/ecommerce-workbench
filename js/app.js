@@ -14,11 +14,16 @@ var VERDICT = { untested: '未测款', pending: '待样本', optimize: '优化�
 /* ---------- 状态 ---------- */
 var LS_KEY = 'ecom-workbench-state-v1';
 var state = loadState();
+function defaultState() {
+  return { favorites: {}, follow: {}, profitInputs: {}, execution: {}, testRounds: {}, competitorLinks: {},
+    sourcingLinks: {}, checklistDone: {}, creativeRecords: [], todoDone: {}, theme: '', stockCalc: {},
+    promoCalc: {}, guideSeen: false, ledger: [], contacts: [], schedule: [] };
+}
 function loadState() {
   try {
     var s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
-    return Object.assign({ favorites: {}, follow: {}, profitInputs: {}, execution: {}, testRounds: {}, competitorLinks: {}, sourcingLinks: {}, checklistDone: {}, creativeRecords: [], todoDone: {}, theme: '', stockCalc: {}, promoCalc: {}, guideSeen: false }, s);
-  } catch (e) { return { favorites: {}, follow: {}, profitInputs: {}, execution: {}, testRounds: {}, competitorLinks: {}, sourcingLinks: {}, checklistDone: {}, creativeRecords: [], todoDone: {}, theme: '', stockCalc: {}, promoCalc: {}, guideSeen: false }; }
+    return Object.assign(defaultState(), s);
+  } catch (e) { return defaultState(); }
 }
 function saveState() { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
 
@@ -166,8 +171,9 @@ function renderBoard() {
   $('#countText').textContent = '当前筛选 ' + list.length + ' 个单品（导出 Excel 导出的是当前筛选结果）';
   $('#productList').innerHTML = list.map(function (p) {
     var pr = productProfit(p), ex = execState(p), v = judgeTest(p).verdict;
-    return '<article class="pcard" data-id="' + p.id + '">' +
-      '<div class="row1"><h3>' + esc(p.name) + '</h3><span class="rank">#' + p.rank + '</span></div>' +
+    return '<article class="pcard' + (batchMode && batchSel[p.id] ? ' selected' : '') + '" data-id="' + p.id + '">' +
+      '<div class="row1">' + (batchMode ? '<input type="checkbox" class="sel-check" data-sel="' + p.id + '"' + (batchSel[p.id] ? ' checked' : '') + '>' : '') +
+      '<h3>' + esc(p.name) + '</h3><span class="rank">#' + p.rank + '</span></div>' +
       '<div class="badges"><span class="badge pf">' + PF[p.platform] + '</span>' +
       '<span class="badge">' + esc(p.category) + '</span>' +
       '<span class="badge ' + p.heatLevel + '">' + HEAT[p.heatLevel] + '</span>' +
@@ -183,7 +189,18 @@ function renderBoard() {
       '<p class="signal">' + esc(p.heatSignal) + '</p>' +
       '<p class="meta">热度来源：' + esc(p.heatSource) + '</p></article>';
   }).join('') || '<div class="card">没有符合筛选的单品，换个条件试试。</div>';
-  $all('.pcard').forEach(function (c) { c.onclick = function () { openDetail(Number(c.dataset.id)); }; });
+  $all('.pcard').forEach(function (c) {
+    c.onclick = function (e) {
+      if (batchMode) {
+        var id = Number(c.dataset.id);
+        batchSel[id] = !batchSel[id];
+        if (!batchSel[id]) delete batchSel[id];
+        updateBatchBar(); renderBoard();
+        return;
+      }
+      openDetail(Number(c.dataset.id));
+    };
+  });
 }
 
 /* ---------- 单品详情 ---------- */
@@ -593,10 +610,11 @@ function downloadBlob(blob, name) {
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 function exportExcel() {
-  var list = filteredProducts();
+  exportList(filteredProducts(), curPlatform ? PF[curPlatform] : '全部平台');
+}
+function exportList(list, pfName) {
   var sheets = exportRows(list);
   var date = new Date().toISOString().slice(0, 10);
-  var pfName = curPlatform ? PF[curPlatform] : '全部平台';
   if (window.XLSX) {
     var wb = XLSX.utils.book_new();
     Object.keys(sheets).forEach(function (name) {
@@ -658,6 +676,16 @@ function renderCreative() {
     '<button class="btn" id="crDownloadAll" disabled>打包下载全部</button></div>' +
     '<p style="color:var(--muted);font-size:13px">平台规范：拼多多/淘宝 800×800（淘宝前五张入搜索展示）、京东 800×800 共 6 张且第 1 张白底图、抖音 900×1200 竖版；详情图宽 750px。文字克制、不遮挡产品主体。</p>' +
     '<div class="gallery" id="crGallery"></div></div>' +
+    '<div class="card"><h3>✍️ 文案多版生成</h3>' +
+    '<p style="color:var(--muted)">按上面的产品名、卖点、人群生成痛点/数字/场景/促销四版标题，点一条设为主图大标题。</p>' +
+    '<div class="linkrow"><button class="btn" id="crCopyGen">生成四版文案</button></div><div id="crCopyOut"></div></div>' +
+    '<div class="card"><h3>✂️ 智能抠图换背景</h3>' +
+    '<p style="color:var(--muted)">对主图做本地色差抠图（白底/纯色背景效果最好，复杂背景有限），生成透明底 PNG 并换上场景背景，结果自动加入素材包。</p>' +
+    '<div class="form-grid"><label>场景背景<select id="crBg">' +
+    '<option value="gradient">清新渐变</option><option value="home">家居氛围</option>' +
+    '<option value="festival">节日红</option><option value="premium">高级灰</option><option value="white">纯白</option></select></label>' +
+    '<label>抠图容差 <span id="crTolVal">42</span><input type="range" id="crTol" min="10" max="90" value="42"></label></div>' +
+    '<div class="linkrow"><button class="btn" id="crCutout">抠图并换背景</button></div><div id="crCutoutOut"></div></div>' +
     '<div class="card"><h3>生成记录（只存文字与参数）</h3><div id="crRecords"></div></div>';
   bindCreative();
   renderCreativeRecords();
@@ -1033,7 +1061,8 @@ function renderSmart() {
     Object.keys(PF).map(function (k) { return '<option value="' + k + '"' + (smartFilter.platform === k ? ' selected' : '') + '>' + PF[k] + '</option>'; }).join('') + '</select>' +
     '<select id="smBudget"><option value="0">不限预算</option>' +
     [3000, 5000, 10000, 30000].map(function (b) { return '<option value="' + b + '"' + (smartFilter.budget === b ? ' selected' : '') + '>首单预算 ≤ ¥' + b.toLocaleString() + '（按50件估算）</option>'; }).join('') +
-    '</select><button class="btn primary" id="shareWeekBtn">🖼 生成本周分享图</button></div>' +
+    '</select><button class="btn primary" id="shareWeekBtn">🖼 生成本周分享图</button>' +
+    '<button class="btn" id="reportTopBtn2">📄 导出 TOP10 报告</button></div>' +
     '<p style="color:var(--muted);font-size:13px;margin:8px 0 0">分享图含本周 TOP10 与活动节点（1080×1350），可发微信/朋友圈。</p></div>' +
     '<div class="rec-grid">' + list.map(function (it, i) {
       var p = it.p, s = it.s, pr = productProfit(p);
@@ -1053,6 +1082,7 @@ function renderSmart() {
     '<p class="caliber">智能分是基于公开信号与估算口径的决策参考，不是销量预测；填入真实拿货价后分数更准。</p>';
   $('#smPlatform').onchange = function (e) { smartFilter.platform = e.target.value; renderSmart(); };
   var sw = $('#shareWeekBtn'); if (sw) sw.onclick = generateShareImage;
+  var rp = $('#reportTopBtn2'); if (rp) rp.onclick = function () { openReport('top10'); };
   $('#smBudget').onchange = function (e) { smartFilter.budget = Number(e.target.value); renderSmart(); };
   $all('[data-rec]').forEach(function (c) { c.onclick = function () { openDetail(Number(c.dataset.rec)); }; });
 }
@@ -1069,6 +1099,8 @@ function topBy(fn, n, filter) {
     .sort(function (a, b) { return fn(b) - fn(a); }).slice(0, n || 3);
 }
 function assistantAnswer(q) {
+  var extra = assistantExtra(q);
+  if (extra) return extra;
   var text = q.trim();
   var pfKey = /拼多多/.test(text) ? 'pdd' : (/京东/.test(text) ? 'jd' : (/抖音/.test(text) ? 'dy' : (/淘宝|天猫/.test(text) ? 'tb' : '')));
   var budgetM = text.match(/预算\s*([0-9]+(?:\.[0-9]+)?)\s*(万|千|k|K)?/);
@@ -1125,7 +1157,7 @@ function assistantAnswer(q) {
       return '· ' + p.name + '：' + VERDICT[judgeTest(p).verdict] + '——' + judgeTest(p).actions[0];
     }).join('\n'), cards: tested.slice(0, 3) };
   }
-  return { text: '我可以帮你：\n· 「预算5000做抖音选什么」——按预算+平台推荐\n· 「退货率低的品」「毛利最高的品」\n· 「抓绒衣能不能投」——报品名给结论\n· 「圣诞品还能做吗」「最近有什么活动节点」\n· 「测款怎么样」——看放量/止损判断\n先给你本周智能分最高的3个品：',
+  return { text: '我可以帮你：\n· 「预算5000做抖音选什么」——按预算+平台推荐\n· 「退货率低的品」「毛利最高的品」\n· 「抓绒衣能不能投」——报品名给结论\n· 「选品池先推进哪个」——排推进顺序\n· 「这个月赚了多少」——读台账算净利润\n· 「今天做什么」「活动倒计时」\n· 「圣诞品还能做吗」「测款怎么样」\n先给你本周智能分最高的3个品：',
     cards: topBy(function (p) { return smartScore(p).total; }, 3) };
 }
 function renderAssistant() {
@@ -1134,7 +1166,7 @@ function renderAssistant() {
     '<div class="card"><h3>💬 智能决策助手</h3>' +
     '<p style="color:var(--muted)">基于工作台80个单品的真实数据与你的利润/测款记录作答（本地规则引擎，不联网）。</p>' +
     '<div class="preset-row">' +
-    ['预算5000做抖音选什么', '退货率低的品', '毛利最高的品', '圣诞品还能做吗', '最近有什么活动节点', '测款怎么样'].map(function (q) {
+    ['预算5000做抖音选什么', '退货率低的品', '毛利最高的品', '选品池先推进哪个', '这个月赚了多少', '今天做什么', '活动倒计时', '圣诞品还能做吗'].map(function (q) {
       return '<button class="chip" data-preset="' + q + '">' + q + '</button>';
     }).join('') + '</div>' +
     '<div class="chat-box" id="chatBox"></div>' +
@@ -1401,6 +1433,7 @@ function renderPool() {
   $('#tab-pool').innerHTML =
     '<div class="card"><h3>🎯 我的选品池（' + list.length + ' 个）</h3>' +
     '<p style="color:var(--muted)">横向对比收藏/跟进中的品，🏆 为该项最优。优先推进顺序 = 智能分 + 测款判断加权（可放量加分、建议止损扣分）。</p>' +
+    '<div class="linkrow"><button class="btn" id="reportPoolBtn2">📄 导出选品池报告（打印/PDF）</button></div>' +
     '<div class="table-wrap"><table><tr><th>优先序</th><th>单品</th><th>智能分</th><th>贡献毛利率</th><th>退货率估算</th><th>保本ROI</th><th>执行进度</th><th>测款判断</th><th>首批成本(50件)</th><th>操作</th></tr>' +
     list.map(function (x, i) {
       var p = x.p;
@@ -1419,6 +1452,7 @@ function renderPool() {
       return '<li><b>' + esc(x.p.name) + '</b>（' + PF[x.p.platform] + '，智能分 ' + x.s.total + '）：' + esc(x.s.next) +
         (x.pr.marginPct < 20 ? '；⚠️ 毛利率低于20%，先压成本再推进' : '') + '</li>';
     }).join('') + '</ol></div>';
+  var rpb = $('#reportPoolBtn2'); if (rpb) rpb.onclick = function () { openReport('pool'); };
   $all('[data-pool-open]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); openDetail(Number(a.dataset.poolOpen)); }; });
   $all('[data-pool-remove]').forEach(function (b) {
     b.onclick = function () {
@@ -1628,6 +1662,11 @@ function buildTodos() {
       title: p.name + ' · ' + ns.step.title, detail: ns.phase + '｜过关指标：' + ns.step.gate });
     if (productProfit(p).marginPct < 20) tasks.push({ id: 'margin:' + p.id, ico: '💸', pid: p.id, pri: 2,
       title: '利润复核：' + p.name, detail: '贡献毛利率 ' + productProfit(p).marginPct.toFixed(1) + '% 低于20%，用定价助手重算售价或压成本。' });
+  });
+  dueSchedule().forEach(function (sc) {
+    tasks.push({ id: 'sched:' + sc.id, ico: '🗓', pri: sc.date < isoToday() ? 1 : 2,
+      title: '排期到期：' + sc.type + ' · ' + (sc.title || sc.product || '未命名'),
+      detail: '计划日期 ' + sc.date + '，状态「' + sc.status + '」' + (sc.product ? '，单品：' + sc.product : '') + '。去「🗓 排期」页更新状态。' });
   });
   if (!poolProducts().length) {
     var top = topBy(function (p) { return smartScore(p).total; }, 1)[0];
@@ -1869,6 +1908,477 @@ function hideGuide() {
   state.guideSeen = true; saveState();
 }
 
+
+/* ============================================================
+ * 第四轮升级：数据备份恢复 / 经营台账 / 供应商达人通讯录 /
+ * 内容排期 / 榜单批量操作 / 助手新意图 / 选品报告导出
+ * ============================================================ */
+function isoToday() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function csvCell(c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }
+function downloadCsv(rows, name) {
+  var csv = rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+  downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), name);
+}
+
+/* ---------- 1. 数据备份与恢复 ---------- */
+var STATE_KEYS = ['favorites', 'follow', 'profitInputs', 'execution', 'testRounds', 'competitorLinks',
+  'sourcingLinks', 'checklistDone', 'creativeRecords', 'todoDone', 'theme', 'stockCalc', 'promoCalc',
+  'guideSeen', 'ledger', 'contacts', 'schedule'];
+function exportBackup() {
+  var payload = { app: 'ecom-workbench', version: 1, exportedAt: new Date().toISOString(), state: state };
+  downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+    '电商工作台备份_' + isoToday() + '.json');
+}
+function validateBackup(obj) {
+  if (!obj || typeof obj !== 'object') return '文件不是有效的 JSON 对象';
+  var s = obj.app === 'ecom-workbench' ? obj.state : obj;
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return '找不到 state 数据，可能不是工作台备份文件';
+  var known = STATE_KEYS.filter(function (k) { return k in s; });
+  if (!known.length) return '备份里没有任何工作台数据字段';
+  var arrayKeys = ['creativeRecords', 'ledger', 'contacts', 'schedule'];
+  for (var i = 0; i < arrayKeys.length; i++) {
+    if (arrayKeys[i] in s && !Array.isArray(s[arrayKeys[i]])) return '字段 ' + arrayKeys[i] + ' 格式不对（应为数组）';
+  }
+  var objKeys = ['favorites', 'follow', 'profitInputs', 'execution', 'testRounds', 'competitorLinks', 'sourcingLinks', 'checklistDone', 'todoDone'];
+  for (var j = 0; j < objKeys.length; j++) {
+    if (objKeys[j] in s && (typeof s[objKeys[j]] !== 'object' || s[objKeys[j]] === null || Array.isArray(s[objKeys[j]])))
+      return '字段 ' + objKeys[j] + ' 格式不对（应为对象）';
+  }
+  return null;
+}
+function backupSummary(s) {
+  function n(v) { return Array.isArray(v) ? v.length : Object.keys(v || {}).length; }
+  return '收藏 ' + Object.keys(s.favorites || {}).filter(function (k) { return s.favorites[k]; }).length +
+    ' 个、台账 ' + n(s.ledger) + ' 条、通讯录 ' + n(s.contacts) + ' 条、排期 ' + n(s.schedule) +
+    ' 条、测款记录 ' + Object.keys(s.testRounds || {}).reduce(function (a, k) { return a + (s.testRounds[k] || []).length; }, 0) + ' 轮';
+}
+function importBackupFile(file) {
+  var reader = new FileReader();
+  reader.onload = function () {
+    var obj;
+    try { obj = JSON.parse(String(reader.result)); }
+    catch (e) { alert('导入失败：文件不是有效的 JSON，现有数据未被覆盖。'); return; }
+    var err = validateBackup(obj);
+    if (err) { alert('导入失败：' + err + '。现有数据未被覆盖。'); return; }
+    var s = obj.app === 'ecom-workbench' ? obj.state : obj;
+    if (!confirm('确认用备份覆盖当前全部本地数据？\n备份内容：' + backupSummary(s) +
+      (obj.exportedAt ? '\n导出时间：' + obj.exportedAt.slice(0, 10) : '') +
+      '\n当前数据：' + backupSummary(state) + '\n覆盖后无法撤销，建议先导出一份当前备份。')) return;
+    var fresh = defaultState();
+    STATE_KEYS.forEach(function (k) { if (k in s) fresh[k] = s[k]; });
+    state = fresh;
+    saveState();
+    applyTheme(state.theme || 'light');
+    renderBoard(); updateAlertBadge(); renderSettings();
+    alert('✅ 恢复成功：' + backupSummary(state));
+  };
+  reader.onerror = function () { alert('导入失败：读不到文件，现有数据未被覆盖。'); };
+  reader.readAsText(file);
+}
+function renderSettings() {
+  $('#tab-settings').innerHTML =
+    '<div class="card"><h3>⚙️ 设置 · 数据备份与恢复</h3>' +
+    '<p style="color:var(--muted)">你的收藏、跟进、利润输入、执行进度、测款、台账、通讯录、排期等全部保存在当前浏览器 localStorage。换电脑、清缓存前先导出备份，新设备上导入即可恢复。</p>' +
+    '<div class="kv"><div class="item"><div class="k">当前数据</div><div class="v" style="font-size:14px">' + esc(backupSummary(state)) + '</div></div></div>' +
+    '<div class="linkrow" style="margin-top:14px">' +
+    '<button class="btn primary" id="backupExportBtn">⬇ 导出全部数据备份（JSON）</button>' +
+    '<label class="btn" style="cursor:pointer">⬆ 导入备份恢复<input type="file" id="backupImportInput" accept=".json,application/json" style="display:none"></label></div>' +
+    '<p style="color:var(--muted);font-size:13px">导入时会校验文件格式并二次确认；校验失败不会覆盖现有数据。备份文件只含你自己的本地数据，不含榜单快照（榜单随站点更新）。</p></div>' +
+    '<div class="card"><h3>📄 选品报告导出</h3>' +
+    '<p style="color:var(--muted)">生成打印友好的报告页（智能分、毛利、退货、风险、下一步），在新窗口用浏览器「打印 → 另存为 PDF」保存或分享。</p>' +
+    '<div class="linkrow"><button class="btn" id="reportPoolBtn">导出选品池报告</button>' +
+    '<button class="btn" id="reportTopBtn">导出智能推荐 TOP10 报告</button></div></div>';
+  $('#backupExportBtn').onclick = exportBackup;
+  $('#backupImportInput').onchange = function (e) { if (e.target.files[0]) importBackupFile(e.target.files[0]); e.target.value = ''; };
+  $('#reportPoolBtn').onclick = function () { openReport('pool'); };
+  $('#reportTopBtn').onclick = function () { openReport('top10'); };
+}
+
+/* ---------- 7. 选品报告（打印存 PDF） ---------- */
+function reportList(kind) {
+  if (kind === 'pool' && poolProducts().length)
+    return poolProducts().sort(function (a, b) { return smartScore(b).total - smartScore(a).total; });
+  return topBy(function (p) { return smartScore(p).total; }, 10);
+}
+function openReport(kind) {
+  var list = reportList(kind);
+  var title = kind === 'pool' && poolProducts().length ? '我的选品池报告' : '本周智能推荐 TOP10 报告';
+  var rows = list.map(function (p, i) {
+    var s = smartScore(p), pr = productProfit(p);
+    return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(p.name) + '</b><br><small>' + PF[p.platform] + ' · ' + esc(p.category) + ' · ¥' + esc(p.priceText) + '</small></td>' +
+      '<td style="text-align:center;font-weight:800">' + s.total + '</td>' +
+      '<td>' + pr.marginPct.toFixed(1) + '%<br><small>保本ROI ' + (pr.breakevenRoi ? pr.breakevenRoi.toFixed(2) : '无法保本') + '</small></td>' +
+      '<td>' + esc(p.returnText) + '</td>' +
+      '<td>' + esc(s.risks.join('；') || '暂无明显风险') + '</td>' +
+      '<td>' + esc(s.next) + '</td></tr>';
+  }).join('');
+  var html = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>' + title + '</title>' +
+    '<style>body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#17181c;max-width:960px;margin:24px auto;padding:0 18px}' +
+    'h1{font-size:22px;margin:0 0 4px}.sub{color:#6b7280;font-size:13px;margin-bottom:16px}' +
+    'table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{border:1px solid #e5e7eb;padding:8px;text-align:left;vertical-align:top}' +
+    'th{background:#17181c;color:#fff}.note{color:#6b7280;font-size:12px;margin-top:14px;line-height:1.7}' +
+    '.btn{background:#e63b2e;color:#fff;border:none;border-radius:9px;padding:9px 18px;font-size:14px;cursor:pointer;margin-bottom:16px}' +
+    '@media print{.btn{display:none}body{margin:0}}</style></head><body>' +
+    '<button class="btn" onclick="window.print()">🖨 打印 / 另存为 PDF</button>' +
+    '<h1>🛒 电商全品工作台 · ' + title + '</h1>' +
+    '<div class="sub">' + esc(D.weekLabel) + ' · 生成于 ' + new Date().toLocaleDateString('zh-CN') + ' · 共 ' + list.length + ' 个单品</div>' +
+    '<table><tr><th>#</th><th>单品</th><th>智能分</th><th>贡献毛利率</th><th>退货率估算</th><th>主要风险</th><th>下一步</th></tr>' + rows + '</table>' +
+    '<p class="note">口径：公开信号选品清单，非各平台官方周销量排名；退货率、拿货价为品类参考估算，智能分基于热度/毛利/退货/价格带/季节窗口/货源难度综合计算。' +
+    '填入真实拿货价后毛利与分数更准，上架前请复核竞品到手价与供应商报价。贡献利润未扣房租工资等固定成本与税费。</p>' +
+    '</body></html>';
+  var w = window.open('', '_blank');
+  if (!w) { alert('浏览器拦截了新窗口，请允许本站弹窗后重试。'); return; }
+  w.document.write(html); w.document.close();
+}
+
+/* ---------- 2. 经营台账 ---------- */
+var ledgerEditId = null;
+function ledgerItems() { return (state.ledger || []).slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }); }
+function ledgerNet(r) { return num(r.sales) - num(r.cost) - num(r.ad); }
+function ledgerSummary(list) {
+  var s = { orders: 0, sales: 0, cost: 0, ad: 0, returns: 0, net: 0, count: list.length };
+  list.forEach(function (r) {
+    s.orders += num(r.orders); s.sales += num(r.sales); s.cost += num(r.cost);
+    s.ad += num(r.ad); s.returns += num(r.returns); s.net += ledgerNet(r);
+  });
+  s.netRate = s.sales > 0 ? s.net / s.sales * 100 : 0;
+  s.returnRate = s.orders > 0 ? s.returns / s.orders * 100 : 0;
+  return s;
+}
+function ledgerMonth(monthKey) {
+  return ledgerItems().filter(function (r) { return String(r.date).slice(0, 7) === monthKey; });
+}
+function renderLedger() {
+  var items = ledgerItems();
+  var now = new Date(), mk = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  var month = ledgerSummary(ledgerMonth(mk)), all = ledgerSummary(items);
+  var months = {};
+  items.forEach(function (r) { var k = String(r.date).slice(0, 7); (months[k] = months[k] || []).push(r); });
+  var monthKeys = Object.keys(months).sort().slice(-6);
+  var maxAbs = Math.max.apply(null, monthKeys.map(function (k) { return Math.abs(ledgerSummary(months[k]).net); }).concat([1]));
+  var edit = ledgerEditId ? items.filter(function (r) { return r.id === ledgerEditId; })[0] : null;
+  function v(key, dflt) { return edit ? esc(edit[key]) : (dflt || ''); }
+  $('#tab-ledger').innerHTML =
+    '<div class="card"><h3>📒 经营台账</h3>' +
+    '<p style="color:var(--muted)">按天或按笔记录：净利润 = 销售额 − 成本合计（货款+快递+平台费等）− 广告费。数据保存在本地，记得在「设置」里定期备份。</p>' +
+    '<div class="kv">' +
+    '<div class="item"><div class="k">本月净利润</div><div class="v" style="color:' + (month.net >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + money(month.net) + '</div></div>' +
+    '<div class="item"><div class="k">本月销售额 / 单量</div><div class="v">' + money(month.sales) + ' · ' + month.orders + ' 单</div></div>' +
+    '<div class="item"><div class="k">本月净利率 / 退货率</div><div class="v">' + month.netRate.toFixed(1) + '% / ' + month.returnRate.toFixed(1) + '%</div></div>' +
+    '<div class="item"><div class="k">累计净利润（' + all.count + ' 条）</div><div class="v" style="color:' + (all.net >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + money(all.net) + '</div></div></div>' +
+    (monthKeys.length ? '<h4 style="margin:16px 0 8px">近 ' + monthKeys.length + ' 个月净利润趋势</h4>' + monthKeys.map(function (k) {
+      var net = ledgerSummary(months[k]).net;
+      return '<div class="trend-row"><span>' + k + '</span><div class="sens-bar"><i style="width:' +
+        Math.round(Math.abs(net) / maxAbs * 100) + '%;background:' + (net >= 0 ? 'var(--ok)' : 'var(--bad)') + '"></i></div><b>' + money(net) + '</b></div>';
+    }).join('') : '') + '</div>' +
+    '<div class="card"><h3>' + (edit ? '✏️ 修改记录' : '➕ 记一笔') + '</h3>' +
+    '<div class="form-grid">' +
+    '<label>日期<input type="date" id="lgDate" value="' + v('date', isoToday()) + '"></label>' +
+    '<label>单品<input type="text" id="lgProduct" list="lgProducts" placeholder="如 护肤面霜套装" value="' + v('product') + '">' +
+    '<datalist id="lgProducts">' + D.products.map(function (p) { return '<option value="' + esc(p.name) + '">'; }).join('') + '</datalist></label>' +
+    '<label>单量<input type="number" id="lgOrders" min="0" value="' + v('orders') + '"></label>' +
+    '<label>销售额 ¥<input type="number" id="lgSales" min="0" step="0.01" value="' + v('sales') + '"></label>' +
+    '<label>成本合计 ¥<input type="number" id="lgCost" min="0" step="0.01" placeholder="货款+快递+平台费" value="' + v('cost') + '"></label>' +
+    '<label>广告费 ¥<input type="number" id="lgAd" min="0" step="0.01" value="' + v('ad') + '"></label>' +
+    '<label>退货单量<input type="number" id="lgReturns" min="0" value="' + v('returns') + '"></label></div>' +
+    '<div class="linkrow"><button class="btn primary" id="lgSave">' + (edit ? '保存修改' : '添加记录') + '</button>' +
+    (edit ? '<button class="btn" id="lgCancel">取消修改</button>' : '') +
+    '<button class="btn" id="lgCsv">⬇ 导出台账 CSV</button></div></div>' +
+    '<div class="card"><h3>记录列表（' + items.length + ' 条）</h3>' +
+    (items.length ? '<div class="table-wrap"><table><tr><th>日期</th><th>单品</th><th>单量</th><th>销售额</th><th>成本</th><th>广告费</th><th>退货</th><th>净利润</th><th>净利率</th><th>操作</th></tr>' +
+      items.map(function (r) {
+        var net = ledgerNet(r);
+        return '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.product || '—') + '</td><td>' + num(r.orders) + '</td>' +
+          '<td>' + money(num(r.sales)) + '</td><td>' + money(num(r.cost)) + '</td><td>' + money(num(r.ad)) + '</td>' +
+          '<td>' + num(r.returns) + (num(r.orders) ? '（' + (num(r.returns) / num(r.orders) * 100).toFixed(1) + '%）' : '') + '</td>' +
+          '<td style="font-weight:700;color:' + (net >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + money(net) + '</td>' +
+          '<td>' + (num(r.sales) ? (net / num(r.sales) * 100).toFixed(1) + '%' : '—') + '</td>' +
+          '<td><button class="btn small" data-lg-edit="' + r.id + '">改</button> <button class="btn small" data-lg-del="' + r.id + '">删</button></td></tr>';
+      }).join('') + '</table></div>' +
+      '<h4 style="margin:16px 0 8px">按月汇总</h4><div class="table-wrap"><table><tr><th>月份</th><th>单量</th><th>销售额</th><th>成本</th><th>广告费</th><th>退货率</th><th>净利润</th><th>净利率</th></tr>' +
+      Object.keys(months).sort().reverse().map(function (k) {
+        var s = ledgerSummary(months[k]);
+        return '<tr><td>' + k + '</td><td>' + s.orders + '</td><td>' + money(s.sales) + '</td><td>' + money(s.cost) + '</td><td>' + money(s.ad) +
+          '</td><td>' + s.returnRate.toFixed(1) + '%</td><td style="font-weight:700;color:' + (s.net >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + money(s.net) +
+          '</td><td>' + s.netRate.toFixed(1) + '%</td></tr>';
+      }).join('') + '</table></div>'
+      : '<p style="color:var(--muted)">还没有记录。上架出单后把每天的单量、销售额、成本、广告费记进来，助手里问「这个月赚了多少」就能直接答。</p>') + '</div>';
+  $('#lgSave').onclick = function () {
+    var rec = {
+      id: edit ? edit.id : uid(), date: $('#lgDate').value || isoToday(),
+      product: $('#lgProduct').value.trim(), orders: num($('#lgOrders').value),
+      sales: num($('#lgSales').value), cost: num($('#lgCost').value),
+      ad: num($('#lgAd').value), returns: num($('#lgReturns').value)
+    };
+    if (!rec.sales && !rec.orders) { alert('至少填单量或销售额再保存。'); return; }
+    state.ledger = state.ledger || [];
+    if (edit) state.ledger = state.ledger.map(function (r) { return r.id === rec.id ? rec : r; });
+    else state.ledger.push(rec);
+    ledgerEditId = null; saveState(); renderLedger();
+  };
+  var cancel = $('#lgCancel'); if (cancel) cancel.onclick = function () { ledgerEditId = null; renderLedger(); };
+  $('#lgCsv').onclick = function () {
+    if (!items.length) { alert('台账还是空的，先记一笔再导出。'); return; }
+    downloadCsv([['日期', '单品', '单量', '销售额', '成本合计', '广告费', '退货单量', '净利润', '净利率%', '退货率%']].concat(
+      items.map(function (r) {
+        var net = ledgerNet(r);
+        return [r.date, r.product || '', num(r.orders), num(r.sales), num(r.cost), num(r.ad), num(r.returns),
+          Math.round(net * 100) / 100, num(r.sales) ? Math.round(net / num(r.sales) * 1000) / 10 : '',
+          num(r.orders) ? Math.round(num(r.returns) / num(r.orders) * 1000) / 10 : ''];
+      })), '经营台账_' + isoToday() + '.csv');
+  };
+  $all('[data-lg-edit]').forEach(function (b) { b.onclick = function () { ledgerEditId = b.dataset.lgEdit; renderLedger(); window.scrollTo(0, 0); }; });
+  $all('[data-lg-del]').forEach(function (b) {
+    b.onclick = function () {
+      if (!confirm('删除这条台账记录？')) return;
+      state.ledger = (state.ledger || []).filter(function (r) { return r.id !== b.dataset.lgDel; });
+      if (ledgerEditId === b.dataset.lgDel) ledgerEditId = null;
+      saveState(); renderLedger();
+    };
+  });
+}
+
+/* ---------- 3. 供应商与达人通讯录 ---------- */
+var contactEditId = null, contactFilter = { q: '', type: '' };
+function renderContacts() {
+  var all = state.contacts || [];
+  var list = all.filter(function (c) {
+    if (contactFilter.type && c.type !== contactFilter.type) return false;
+    if (contactFilter.q && (c.name + c.platform + c.products + c.note).toLowerCase().indexOf(contactFilter.q.toLowerCase()) < 0) return false;
+    return true;
+  });
+  var edit = contactEditId ? all.filter(function (c) { return c.id === contactEditId; })[0] : null;
+  function v(k) { return edit ? esc(edit[k]) : ''; }
+  function stars(n) { var s = ''; for (var i = 1; i <= 5; i++) s += i <= num(n) ? '★' : '☆'; return s; }
+  $('#tab-contacts').innerHTML =
+    '<div class="card"><h3>🤝 供应商与达人通讯录（' + all.length + ' 条）</h3>' +
+    '<p style="color:var(--muted)">询价比价、达人合作都记在这里：报价/佣金、评级、备注一目了然。数据保存在本地。</p>' +
+    '<div class="filter-grid"><input id="ctSearch" type="search" placeholder="搜索名称 / 平台 / 合作品 / 备注…" value="' + esc(contactFilter.q) + '">' +
+    '<select id="ctType"><option value="">全部类型</option>' +
+    ['供应商', '达人'].map(function (t) { return '<option' + (contactFilter.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="card"><h3>' + (edit ? '✏️ 修改联系人' : '➕ 新增联系人') + '</h3><div class="form-grid">' +
+    '<label>类型<select id="ctFType">' + ['供应商', '达人'].map(function (t) { return '<option' + (edit && edit.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></label>' +
+    '<label>名称<input type="text" id="ctName" placeholder="如 义乌XX饰品厂 / 小红书达人XX" value="' + v('name') + '"></label>' +
+    '<label>平台/渠道<input type="text" id="ctPlatform" placeholder="1688 / 抖音 / 小红书…" value="' + v('platform') + '"></label>' +
+    '<label>联系方式<input type="text" id="ctContact" placeholder="微信 / 电话 / 店铺链接" value="' + v('contact') + '"></label>' +
+    '<label>合作品<input type="text" id="ctProducts" placeholder="如 护肤面霜、宠物窝" value="' + v('products') + '"></label>' +
+    '<label>报价/佣金<input type="text" id="ctQuote" placeholder="如 拿货¥18.5 / 佣金20%" value="' + v('quote') + '"></label>' +
+    '<label>评级<select id="ctRating">' + [5, 4, 3, 2, 1].map(function (n) { return '<option value="' + n + '"' + (edit && num(edit.rating) === n ? ' selected' : '') + '>' + stars(n) + ' ' + n + '分</option>'; }).join('') + '</select></label>' +
+    '<label>备注<input type="text" id="ctNote" placeholder="交期、起订量、合作注意事项" value="' + v('note') + '"></label></div>' +
+    '<div class="linkrow"><button class="btn primary" id="ctSave">' + (edit ? '保存修改' : '添加联系人') + '</button>' +
+    (edit ? '<button class="btn" id="ctCancel">取消修改</button>' : '') + '</div></div>' +
+    '<div class="card"><h3>列表（' + list.length + ' 条）</h3>' +
+    (list.length ? '<div class="table-wrap"><table><tr><th>类型</th><th>名称</th><th>平台</th><th>联系方式</th><th>合作品</th><th>报价/佣金</th><th>评级</th><th>备注</th><th>操作</th></tr>' +
+      list.map(function (c) {
+        return '<tr><td><span class="badge">' + esc(c.type) + '</span></td><td><b>' + esc(c.name) + '</b></td><td>' + esc(c.platform || '—') +
+          '</td><td style="word-break:break-all">' + esc(c.contact || '—') + '</td><td>' + esc(c.products || '—') + '</td><td>' + esc(c.quote || '—') +
+          '</td><td style="color:#f59e0b;white-space:nowrap">' + stars(c.rating) + '</td><td>' + esc(c.note || '—') + '</td>' +
+          '<td><button class="btn small" data-ct-edit="' + c.id + '">改</button> <button class="btn small" data-ct-del="' + c.id + '">删</button></td></tr>';
+      }).join('') + '</table></div>'
+      : '<p style="color:var(--muted)">' + (all.length ? '没有符合筛选的联系人。' : '通讯录还是空的。询价时把供应商报价记进来，下次比价不用翻聊天记录。') + '</p>') + '</div>';
+  $('#ctSearch').addEventListener('input', function (e) {
+    contactFilter.q = e.target.value;
+    var pos = e.target.selectionStart; renderContacts();
+    var el = $('#ctSearch'); el.focus(); el.setSelectionRange(pos, pos);
+  });
+  $('#ctType').onchange = function (e) { contactFilter.type = e.target.value; renderContacts(); };
+  $('#ctSave').onclick = function () {
+    var name = $('#ctName').value.trim();
+    if (!name) { alert('先填名称再保存。'); return; }
+    var rec = {
+      id: edit ? edit.id : uid(), type: $('#ctFType').value, name: name,
+      platform: $('#ctPlatform').value.trim(), contact: $('#ctContact').value.trim(),
+      products: $('#ctProducts').value.trim(), quote: $('#ctQuote').value.trim(),
+      rating: num($('#ctRating').value), note: $('#ctNote').value.trim()
+    };
+    state.contacts = state.contacts || [];
+    if (edit) state.contacts = state.contacts.map(function (c) { return c.id === rec.id ? rec : c; });
+    else state.contacts.push(rec);
+    contactEditId = null; saveState(); renderContacts();
+  };
+  var cancel = $('#ctCancel'); if (cancel) cancel.onclick = function () { contactEditId = null; renderContacts(); };
+  $all('[data-ct-edit]').forEach(function (b) { b.onclick = function () { contactEditId = b.dataset.ctEdit; renderContacts(); window.scrollTo(0, 0); }; });
+  $all('[data-ct-del]').forEach(function (b) {
+    b.onclick = function () {
+      if (!confirm('删除这个联系人？')) return;
+      state.contacts = (state.contacts || []).filter(function (c) { return c.id !== b.dataset.ctDel; });
+      if (contactEditId === b.dataset.ctDel) contactEditId = null;
+      saveState(); renderContacts();
+    };
+  });
+}
+
+/* ---------- 4. 内容排期日历 ---------- */
+var SCHED_TYPES = ['短视频', '直播', '上新', '其他'];
+var SCHED_STATUS = ['待拍', '已拍', '已发'];
+function scheduleItems() {
+  return (state.schedule || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+}
+function dueSchedule() {
+  var today = isoToday();
+  return scheduleItems().filter(function (s) { return s.date <= today && s.status !== '已发'; });
+}
+function renderSchedule() {
+  var items = scheduleItems(), today = isoToday();
+  var due = dueSchedule().length;
+  $('#tab-schedule').innerHTML =
+    '<div class="card"><h3>🗓 内容排期</h3>' +
+    '<p style="color:var(--muted)">排短视频 / 直播 / 上新计划。到期未发的会自动进「今日待办」提醒。' +
+    (due ? '<b style="color:var(--bad)">当前有 ' + due + ' 条到期未发。</b>' : '') + '</p>' +
+    '<div class="form-grid">' +
+    '<label>日期<input type="date" id="scDate" value="' + today + '"></label>' +
+    '<label>类型<select id="scType">' + SCHED_TYPES.map(function (t) { return '<option>' + t + '</option>'; }).join('') + '</select></label>' +
+    '<label>关联单品<input type="text" id="scProduct" list="scProducts" placeholder="可选">' +
+    '<datalist id="scProducts">' + D.products.map(function (p) { return '<option value="' + esc(p.name) + '">'; }).join('') + '</datalist></label>' +
+    '<label>标题/主题<input type="text" id="scTitle" placeholder="如 护肤面霜开箱测评"></label>' +
+    '<label>状态<select id="scStatus">' + SCHED_STATUS.map(function (t) { return '<option>' + t + '</option>'; }).join('') + '</select></label></div>' +
+    '<div class="linkrow"><button class="btn primary" id="scAdd">添加排期</button></div></div>' +
+    '<div class="card"><h3>排期列表（' + items.length + ' 条）</h3>' +
+    (items.length ? items.map(function (s) {
+      var overdue = s.date < today && s.status !== '已发';
+      var isToday = s.date === today && s.status !== '已发';
+      return '<div class="check-item"><div style="flex:1"><b>' + esc(s.date) + (overdue ? ' <span style="color:var(--bad)">已逾期</span>' : (isToday ? ' <span style="color:var(--warn)">今天到期</span>' : '')) +
+        ' · ' + esc(s.type) + ' · ' + esc(s.title || '（无标题）') + '</b>' +
+        (s.product ? '<div class="action" style="color:var(--muted)">单品：' + esc(s.product) + '</div>' : '') + '</div>' +
+        '<select data-sc-status="' + s.id + '">' + SCHED_STATUS.map(function (t) { return '<option' + (s.status === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>' +
+        '<button class="btn small" data-sc-del="' + s.id + '">删</button></div>';
+    }).join('') : '<p style="color:var(--muted)">还没有排期。先排本周的短视频和直播，到期会自动提醒。</p>') + '</div>';
+  $('#scAdd').onclick = function () {
+    var title = $('#scTitle').value.trim(), product = $('#scProduct').value.trim();
+    if (!title && !product) { alert('至少填标题或关联单品。'); return; }
+    state.schedule = state.schedule || [];
+    state.schedule.push({ id: uid(), date: $('#scDate').value || today, type: $('#scType').value, product: product, title: title, status: $('#scStatus').value });
+    saveState(); renderSchedule();
+  };
+  $all('[data-sc-status]').forEach(function (sel) {
+    sel.onchange = function () {
+      state.schedule = (state.schedule || []).map(function (s) {
+        if (s.id === sel.dataset.scStatus) s.status = sel.value;
+        return s;
+      });
+      saveState(); renderSchedule();
+    };
+  });
+  $all('[data-sc-del]').forEach(function (b) {
+    b.onclick = function () {
+      if (!confirm('删除这条排期？')) return;
+      state.schedule = (state.schedule || []).filter(function (s) { return s.id !== b.dataset.scDel; });
+      saveState(); renderSchedule();
+    };
+  });
+}
+
+/* ---------- 5. 榜单批量操作 ---------- */
+var batchMode = false, batchSel = {};
+function batchSelectedList() { return D.products.filter(function (p) { return batchSel[p.id]; }); }
+function updateBatchBar() {
+  var bar = $('#batchBar'); if (!bar) return;
+  bar.classList.toggle('hidden', !batchMode);
+  var n = batchSelectedList().length;
+  var el = $('#batchCount'); if (el) el.textContent = '已选 ' + n + ' 个';
+  var btn = $('#batchToggle'); if (btn) btn.textContent = batchMode ? '✕ 退出多选' : '☑ 批量操作';
+}
+function initBatch() {
+  var toggle = $('#batchToggle'); if (!toggle) return;
+  toggle.onclick = function () { batchMode = !batchMode; if (!batchMode) batchSel = {}; updateBatchBar(); renderBoard(); };
+  $('#batchAll').onclick = function () {
+    filteredProducts().forEach(function (p) { batchSel[p.id] = true; });
+    updateBatchBar(); renderBoard();
+  };
+  $('#batchClear').onclick = function () { batchSel = {}; updateBatchBar(); renderBoard(); };
+  $('#batchFav').onclick = function () {
+    var list = batchSelectedList();
+    if (!list.length) { alert('先勾选单品再批量收藏。'); return; }
+    list.forEach(function (p) { state.favorites[p.id] = true; });
+    saveState(); renderBoard(); updateBatchBar();
+    alert('已收藏 ' + list.length + ' 个单品，进「我的选品池」可横向对比。');
+  };
+  $('#batchFollowApply').onclick = function () {
+    var list = batchSelectedList(), val = $('#batchFollow').value;
+    if (!list.length) { alert('先勾选单品再批量改跟进状态。'); return; }
+    list.forEach(function (p) { state.follow[p.id] = val; });
+    saveState(); renderBoard(); updateBatchBar();
+    alert('已把 ' + list.length + ' 个单品的跟进状态改为「' + FOLLOW[val] + '」。');
+  };
+  $('#batchExport').onclick = function () {
+    var list = batchSelectedList();
+    if (!list.length) { alert('先勾选单品再导出。'); return; }
+    exportList(list, '选中' + list.length + '个单品');
+  };
+  updateBatchBar();
+}
+
+/* ---------- 6. 智能助手新意图 ---------- */
+function assistantExtra(q) {
+  var text = q.trim();
+  /* 台账利润查询 */
+  if (/台账|赚了|赚多少|净利润|净赚|销售额|营业额|利润多少/.test(text) && !/毛利最高|利润最高/.test(text)) {
+    var items = ledgerItems();
+    if (!items.length) return { text: '台账还是空的，没法算赚了多少。去「📒 台账」页把每天的单量、销售额、成本、广告费记进来，再问我「这个月赚了多少」。', cards: [] };
+    var now = new Date();
+    var label, list;
+    if (/上个?月/.test(text)) {
+      var pm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      var pmk = pm.getFullYear() + '-' + String(pm.getMonth() + 1).padStart(2, '0');
+      label = '上个月（' + pmk + '）'; list = ledgerMonth(pmk);
+    } else if (/今年|全年|累计|总共|一共/.test(text)) {
+      label = '累计'; list = items;
+    } else {
+      var mk = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+      label = '这个月（' + mk + '）'; list = ledgerMonth(mk);
+    }
+    if (!list.length) return { text: label + '台账里没有记录。去「📒 台账」页补记后我再帮你算。', cards: [] };
+    var s = ledgerSummary(list);
+    var byProduct = {};
+    list.forEach(function (r) { var k = r.product || '未标注单品'; byProduct[k] = (byProduct[k] || 0) + ledgerNet(r); });
+    var top = Object.keys(byProduct).sort(function (a, b) { return byProduct[b] - byProduct[a]; })[0];
+    return { text: '📒 ' + label + '：净利润 ' + money(s.net) + '（净利率 ' + s.netRate.toFixed(1) + '%）\n' +
+      '销售额 ' + money(s.sales) + ' · ' + s.orders + ' 单 · 成本 ' + money(s.cost) + ' · 广告费 ' + money(s.ad) +
+      ' · 退货率 ' + s.returnRate.toFixed(1) + '%（' + s.count + ' 条记录）\n' +
+      '最赚钱的单品：' + top + '（净利润 ' + money(byProduct[top]) + '）。明细看「📒 台账」页。', cards: [] };
+  }
+  /* 选品池推进建议 */
+  if (/选品池|先做哪个|先推进|推进顺序|优先做/.test(text)) {
+    var pool = poolProducts();
+    if (!pool.length) return { text: '选品池还是空的。先从智能推荐里收藏 2–3 个品进选品池，我再帮你排推进顺序。当前最高分：',
+      cards: topBy(function (p) { return smartScore(p).total; }, 3) };
+    var sorted = pool.slice().sort(function (a, b) {
+      function w(p) { var v = judgeTest(p).verdict; return smartScore(p).total + (v === 'scale' ? 30 : (v === 'stop' ? -40 : 0)); }
+      return w(b) - w(a);
+    });
+    return { text: '🎯 选品池共 ' + pool.length + ' 个品，推进顺序建议：\n' + sorted.map(function (p, i) {
+      var s = smartScore(p), pr = productProfit(p);
+      return (i + 1) + '. ' + p.name + '（' + PF[p.platform] + '，智能分 ' + s.total + '，毛利 ' + pr.marginPct.toFixed(1) +
+        '%，测款：' + VERDICT[judgeTest(p).verdict] + '）→ ' + s.next +
+        (pr.marginPct < 20 ? '；⚠️ 毛利率低于20%，先压成本' : '');
+    }).join('\n') + '\n先集中精力推进第 1 个，别同时开太多线。', cards: sorted.slice(0, 3) };
+  }
+  /* 今日待办汇总 */
+  if (/今天做什么|今日待办|今天.*任务|待办/.test(text)) {
+    var tasks = buildTodos();
+    var done = (state.todoDone || {})[todayKey()] || {};
+    var left = tasks.filter(function (t) { return !done[t.id]; });
+    if (!tasks.length) return { text: '✅ 今天没有待办。去智能推荐挑个品推进，或在「🗓 排期」里排本周内容。', cards: [] };
+    return { text: '✅ 今日待办 ' + tasks.length + ' 项，已完成 ' + (tasks.length - left.length) + ' 项。' +
+      (left.length ? '还剩：\n' + left.map(function (t) { return '· ' + t.ico + ' ' + t.title; }).join('\n') +
+        '\n去「✅ 今日待办」页逐项勾选完成。' : '全部完成了，干得漂亮。'), cards: [] };
+  }
+  /* 活动倒计时 */
+  if (/倒计时|还有几天|几天后/.test(text)) {
+    var future = alertEvents().filter(function (e) { return e.days >= 0; });
+    if (!future.length) return { text: '近期活动节点都已过，详情看「🔔 预警」页。', cards: [] };
+    return { text: '📅 活动倒计时：\n' + future.map(function (e) {
+      return '· ' + e.title + '（' + e.dateText + '）：' + (e.days === 0 ? '就是今天' : '还有 ' + e.days + ' 天');
+    }).join('\n'), cards: [] };
+  }
+  return null;
+}
+
+
 /* ---------- 页签与初始化 ---------- */
 function switchTab(name) {
   $all('#tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
@@ -1882,6 +2392,10 @@ function switchTab(name) {
   if (name === 'compare') renderCompare();
   if (name === 'checklist') renderChecklist();
   if (name === 'creative' && !$('#tab-creative').innerHTML) renderCreative();
+  if (name === 'ledger') renderLedger();
+  if (name === 'contacts') renderContacts();
+  if (name === 'schedule') renderSchedule();
+  if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
 }
 document.addEventListener('DOMContentLoaded', function () {
@@ -1889,6 +2403,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $('#themeBtn').onclick = function () { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); state.theme = document.documentElement.dataset.theme; saveState(); };
   $all('#bottomNav button').forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   initBoard();
+  initBatch();
   updateAlertBadge();
   $all('#tabs button').forEach(function (b) { b.onclick = function () { switchTab(b.dataset.tab); }; });
   $('#exportBtn').onclick = exportExcel;

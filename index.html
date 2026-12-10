@@ -37,6 +37,10 @@
   <button data-tab="compare">四平台对比</button>
   <button data-tab="checklist">行动清单</button>
   <button data-tab="creative">素材生成</button>
+  <button data-tab="ledger">📒 台账</button>
+  <button data-tab="contacts">🤝 通讯录</button>
+  <button data-tab="schedule">🗓 排期</button>
+  <button data-tab="settings">⚙️ 设置</button>
 </nav>
 
 <main>
@@ -93,6 +97,24 @@
         </select>
         <label class="fav-only"><input type="checkbox" id="fFav"> 只看收藏</label>
       </div>
+      <div class="linkrow" style="margin-top:10px">
+        <button class="btn small" id="batchToggle">☑ 批量操作</button>
+        <span id="batchBar" class="batch-bar hidden">
+          <b id="batchCount">已选 0 个</b>
+          <button class="btn small" id="batchAll">全选当前筛选</button>
+          <button class="btn small" id="batchClear">清空</button>
+          <button class="btn small" id="batchFav">★ 批量收藏</button>
+          <select id="batchFollow">
+            <option value="watching">观察中</option>
+            <option value="sourcing">找货源中</option>
+            <option value="listed">已上架</option>
+            <option value="dropped">放弃</option>
+            <option value="none">未跟进</option>
+          </select>
+          <button class="btn small" id="batchFollowApply">批量改跟进状态</button>
+          <button class="btn small primary" id="batchExport">⬇ 导出选中 Excel/CSV</button>
+        </span>
+      </div>
       <p class="count" id="countText"></p>
     </div>
     <div id="productList" class="product-list"></div>
@@ -122,6 +144,18 @@
 
   <!-- 素材生成 -->
   <section id="tab-creative" class="tabpage"></section>
+
+  <!-- 经营台账 -->
+  <section id="tab-ledger" class="tabpage"></section>
+
+  <!-- 供应商与达人通讯录 -->
+  <section id="tab-contacts" class="tabpage"></section>
+
+  <!-- 内容排期 -->
+  <section id="tab-schedule" class="tabpage"></section>
+
+  <!-- 设置：备份恢复 / 报告导出 -->
+  <section id="tab-settings" class="tabpage"></section>
 </main>
 
 <!-- 单品详情抽屉 -->

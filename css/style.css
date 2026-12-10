@@ -181,3 +181,16 @@ html[data-theme="dark"] .sens-bar{background:#2c2e37}
 .guide-dots{display:flex;gap:7px;justify-content:center;margin-top:14px}
 .guide-dots i{width:9px;height:9px;border-radius:50%;background:var(--line)}
 .guide-dots i.on{background:var(--accent)}
+
+/* 第四轮升级 */
+.batch-bar{display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center}
+.batch-bar select{padding:6px 8px;border:1px solid var(--line);border-radius:9px;font-size:13px;background:#fff;color:var(--ink)}
+html[data-theme="dark"] .batch-bar select{background:#22232b}
+.sel-check{width:20px;height:20px;flex:none;margin-top:2px;cursor:pointer}
+.pcard.selected{border-color:#8b5cf6;box-shadow:0 0 0 2px #ddd6fe}
+.trend-row{display:flex;align-items:center;gap:12px;margin:7px 0;font-size:13.5px}
+.trend-row span{flex:none;width:64px;color:var(--muted)}
+.trend-row .sens-bar{flex:1}
+.trend-row b{flex:none;min-width:84px;text-align:right}
+.check-item select{padding:7px 8px;border:1px solid var(--line);border-radius:9px;font-size:13.5px;background:#fff;color:var(--ink);flex:none}
+html[data-theme="dark"] .check-item select{background:#22232b}
